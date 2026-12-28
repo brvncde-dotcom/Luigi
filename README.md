@@ -3,9 +3,15 @@
 A browser soccer game built in clear steps. **Step 2 — the 11 v 11 match — is complete.**
 Everything is drawn live with Canvas 2D and Web Audio: no images, no fonts to download, no build step, no dependencies.
 
+**▶ Play online:** **[brvncde-dotcom.github.io/Luigi](https://brvncde-dotcom.github.io/Luigi/)**
+
 ![Step](https://img.shields.io/badge/step-2%20of%203%20·%2011%20v%2011%20match-f6c957) ![Dependencies](https://img.shields.io/badge/dependencies-0-0b3f96) ![Tests](https://img.shields.io/badge/tests-17%20passing-2f8c4a)
 
 ## Run it
+
+**Online:** open **https://brvncde-dotcom.github.io/Luigi/** (hosted with GitHub Pages from `main`).
+
+**Locally:**
 
 ```bash
 cd ~/soccer-game
