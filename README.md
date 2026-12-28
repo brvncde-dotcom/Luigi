@@ -85,6 +85,8 @@ Phone controller:  http://192.168.x.x:5173/controller
 
 Open `/controller` on a phone/tablet/handheld browser in the same WLAN. It gives a virtual stick + **Shoot** (hold), **Pass**, **Dribble**, **Switch**, **Sprint** — controlling **Player 2 (Bavaria Munich)**. The game auto-switches to **2 Players** on first connection, shows the *LAN pad* legend row with the real URL, and merges the LAN input with P1 keyboard and P2 keyboard/pad simultaneously. Opening the controller page does not leave the LAN as the game page polls the same local server (`/api/pad`).
 
+By default the game probes the bridge on `localhost`, `*.local` and private LAN IPs (`10.x`, `192.168.x`, `172.16–31.x`) — static hosts such as GitHub Pages are left untouched (no failed requests). On any other host add **`?pad=lan`** to enable it, or **`?pad=off`** to disable it.
+
 ### Playing on a Nintendo / PlayStation console
 There is no store build or back-end: the game is a static web app.
 - **Console browser:** open the game URL (GitHub Pages, or `http://<computer>:5173/` from `npm start`) in the console's browser. The Gamepad API works where the browser exposes it (e.g. a Bluetooth-paired Switch Pro / DualSense in Chromium-based browsers/handhelds).

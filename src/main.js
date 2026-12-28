@@ -618,7 +618,20 @@ controls = createControls({
   },
 });
 
-lanPad.start();
+// Only probe the local bridge where it can exist (localhost/LAN or ?pad=lan);
+// static hosts like GitHub Pages would otherwise log a 404 for /api/pad.
+function shouldProbeLanPad() {
+  const param = urlParams.get('pad');
+  if (param === 'off') return false;
+  if (param === 'lan') return true;
+  const h = window.location.hostname;
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]'
+    || h.endsWith('.local')
+    || /^10\./.test(h)
+    || /^192\.168\./.test(h)
+    || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+}
+if (shouldProbeLanPad()) lanPad.start();
 
 buildLineups();
 resize();
