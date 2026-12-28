@@ -1,6 +1,6 @@
-// Input handling for Step 2: keyboard (WASD / arrows, Shift, J, Space, Q,
-// C, O, L, M, Esc, Enter), desktop dock buttons and touch controls (virtual
-// joystick + hold-to-shoot buttons).
+// Input handling: keyboard (WASD / arrows, Shift, J, Space, Q, C, O, V, P,
+// L, M, Esc, Enter), desktop dock buttons, pace buttons and touch controls
+// (virtual joystick + hold-to-shoot buttons).
 //
 // All DOM event wiring lives here; `main.js` supplies the action callbacks.
 
@@ -13,6 +13,7 @@ export function createControls({ stage, input, actions }) {
   const btnOla = $('btn-ola');
   const btnLineups = $('btn-lineups');
   const btnSound = $('btn-sound');
+  const btnView3d = $('btn-view3d');
   const btnCloseLineups = $('btn-close-lineups');
   const btnRematch = $('btn-rematch');
   const scrim = $('scrim');
@@ -24,6 +25,7 @@ export function createControls({ stage, input, actions }) {
   const btnTouchOla = $('btn-touch-ola');
   const joystick = $('joystick');
   const knob = $('joystick-knob');
+  const paceButtons = [...document.querySelectorAll('button[data-pace]')];
 
   const keys = new Set();
   let joyX = 0;
@@ -169,6 +171,14 @@ export function createControls({ stage, input, actions }) {
         event.preventDefault();
         actions.toggleSound();
         break;
+      case 'KeyV':
+        event.preventDefault();
+        actions.toggleView3d();
+        break;
+      case 'KeyP':
+        event.preventDefault();
+        actions.cyclePace();
+        break;
       default:
         // Some browsers report KeyK for shoot; treat it as an alternate.
         if (code === 'KeyK') {
@@ -284,6 +294,10 @@ export function createControls({ stage, input, actions }) {
   bindClick(btnTouchOla, () => actions.ola());
   bindClick(btnLineups, () => actions.openLineups(), { blurOnPointer: true });
   bindClick(btnSound, () => actions.toggleSound(), { blurOnPointer: true });
+  bindClick(btnView3d, () => actions.toggleView3d(), { blurOnPointer: true });
+  for (const btn of paceButtons) {
+    bindClick(btn, () => actions.setPace(btn.dataset.pace), { blurOnPointer: true });
+  }
   bindClick(btnCloseLineups, () => actions.closeLineups());
   bindClick(scrim, () => actions.closeLineups());
   bindClick(btnRematch, () => actions.rematch(), { blurOnPointer: true });

@@ -1315,3 +1315,202 @@ button {
     font-size: 9px;
   }
 }
+
+/* ============================================================ Step 3: 3D view */
+
+.stage__canvas {
+  cursor: default;
+}
+
+.chip-btn--view3d .switch {
+  position: relative;
+  flex: none;
+  width: 27px;
+  height: 15px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(180, 205, 245, 0.26);
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.chip-btn--view3d .switch__dot {
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #cbd5e1;
+  transition: transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.15), background 0.2s ease, box-shadow 0.2s ease;
+}
+
+.chip-btn--view3d[aria-pressed="true"] {
+  color: #d9f4ff;
+  border-color: rgba(96, 205, 255, 0.55);
+  background: rgba(9, 38, 64, 0.72);
+}
+
+.chip-btn--view3d[aria-pressed="true"] .switch {
+  background: rgba(56, 189, 248, 0.4);
+  border-color: rgba(125, 220, 255, 0.78);
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+}
+
+.chip-btn--view3d[aria-pressed="true"] .switch__dot {
+  transform: translateX(12px);
+  background: #8fe3ff;
+  box-shadow: 0 0 8px rgba(125, 211, 252, 0.85);
+}
+
+@media (max-width: 600px) {
+  .chip-btn--view3d .switch {
+    width: 25px;
+    height: 14px;
+  }
+
+  .chip-btn--view3d .switch__dot {
+    width: 9px;
+    height: 9px;
+  }
+
+  .chip-btn--view3d[aria-pressed="true"] .switch__dot {
+    transform: translateX(11px);
+  }
+}
+
+/* Short viewports: icon-only top chips so the 3D switch never covers the scoreboard */
+@media (max-height: 560px) {
+  .hud__actions {
+    gap: 6px;
+  }
+
+  .hud__actions .chip-btn {
+    padding: 0 10px;
+    gap: 6px;
+  }
+
+  .hud__actions .chip-btn__label,
+  .hud__actions .kbd {
+    display: none;
+  }
+}
+
+/* ============================================================ Pace selector */
+
+.hud__left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.hud__left > .brand {
+  pointer-events: none;
+}
+
+.pace {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 999px;
+  pointer-events: auto;
+}
+
+.pace__label {
+  margin-right: 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pace__opt {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: rgba(214, 228, 250, 0.72);
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pace__opt:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pace__opt[aria-pressed="true"] {
+  color: #261600;
+  background: linear-gradient(140deg, #ffe08a, #f4b21c);
+  box-shadow: 0 2px 9px rgba(242, 165, 28, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.pace__opt:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.pace .kbd {
+  margin-left: 2px;
+}
+
+@media (max-width: 600px) {
+  .hud__left {
+    gap: 6px;
+  }
+
+  .pace {
+    height: 31px;
+    padding: 3px 5px 3px 8px;
+    gap: 1px;
+  }
+
+  .pace__label {
+    margin-right: 1px;
+    font-size: 8px;
+    letter-spacing: 0.1em;
+  }
+
+  .pace__opt {
+    padding: 5px 8px;
+    font-size: 10.5px;
+  }
+
+  .pace .kbd {
+    display: none;
+  }
+}
+
+@media (max-height: 560px) {
+  .hud__left {
+    gap: 5px;
+  }
+
+  .pace {
+    height: 28px;
+    padding: 2px 5px 2px 8px;
+  }
+
+  .pace__label {
+    font-size: 8px;
+  }
+
+  .pace__opt {
+    padding: 4px 8px;
+    font-size: 10px;
+  }
+
+  .pace .kbd {
+    display: none;
+  }
+}

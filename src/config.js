@@ -3,6 +3,15 @@
 
 export const SCENE = { width: 1600, height: 900 };
 
+// Game pace: scales the whole match simulation step (players, ball, timers,
+// match clock). Slow is noticeably calmer to control; High is arcade-fast.
+export const PACE_PRESETS = {
+  slow: { label: 'Slow', multiplier: 0.7 },
+  medium: { label: 'Medium', multiplier: 1 },
+  high: { label: 'High', multiplier: 1.35 },
+};
+export const PACE_ORDER = ['slow', 'medium', 'high'];
+
 export const STADIUM = {
   name: 'BÄREN ARENA',
   shortName: 'Bären Arena',
@@ -52,7 +61,7 @@ export const TEAMS = {
     },
     // Positions follow the 4-3-3 slot grid in FORMATION_SLOTS.
     squad: [
-      { number: 1, name: 'Lino Baerwart', position: 'GK' },
+      { number: 1, name: 'Luigi', position: 'GK' },
       { number: 2, name: 'Pau Pardo', position: 'RB' },
       { number: 3, name: 'Iker Solano', position: 'CB' },
       { number: 4, name: 'Mateu Grau', position: 'CB' },

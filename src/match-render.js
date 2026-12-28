@@ -3,7 +3,7 @@
 
 import { TEAMS } from './config.js';
 import { MATCH, getUserPlayer, pickPassTarget } from './match.js';
-import { TAU, clamp, FONT_CONDENSED, rgba } from './utils.js';
+import { TAU, clamp, FONT_CONDENSED, FONT_SANS, rgba } from './utils.js';
 
 const HOME = TEAMS.baercelona.colors;
 const AWAY = TEAMS.bavaria.colors;
@@ -233,6 +233,24 @@ function drawPlayer(c, match, p, time, reduced) {
   c.fillStyle = numberColor;
   c.fillText(String(p.number), nx, ny);
   c.restore();
+
+  // Goalkeeper name tag (so Luigi is easy to spot in goal).
+  if (p.gk) {
+    c.save();
+    c.font = `700 8px ${FONT_SANS}`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    if ('letterSpacing' in c) c.letterSpacing = '0.8px';
+    const label = p.name.toUpperCase();
+    c.lineWidth = 2.6;
+    c.lineJoin = 'round';
+    c.strokeStyle = 'rgba(3,8,16,0.78)';
+    c.strokeText(label, x, y + 18);
+    c.fillStyle = p.team === 'home' ? '#eaff9e' : '#ffe0bd';
+    c.fillText(label, x, y + 18);
+    if ('letterSpacing' in c) c.letterSpacing = '0px';
+    c.restore();
+  }
 
   // Selected player marker: floating gold chevron.
   if (isUser) {

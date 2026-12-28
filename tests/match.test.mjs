@@ -11,6 +11,8 @@ import {
   formatClock,
   phaseLabel,
   pickPassTarget,
+  pickUserShotAim,
+  shootBall,
   tryTackle,
 } from '../src/match.js';
 
@@ -81,7 +83,7 @@ test('createMatch builds 11 v 11 with correct squads and formations', () => {
   assert.equal(away.length, 11);
   assert.equal(home.filter((p) => p.gk).length, 1);
   assert.equal(away.filter((p) => p.gk).length, 1);
-  assert.equal(home.find((p) => p.gk).name, 'Lino Baerwart');
+  assert.equal(home.find((p) => p.gk).name, 'Luigi');
   assert.equal(away.find((p) => p.gk).name, 'Manuel Berg');
   assert.equal(home.find((p) => p.role === 'ST').name, 'Dario Montes');
   assert.equal(away.find((p) => p.role === 'ST').name, 'Niklas Strom');
@@ -209,12 +211,110 @@ test('shooting: charged top-corner shot beats the keeper and scores', () => {
   assert.deepEqual(m.score, { home: 1, away: 0 }, 'score persists after the restart');
 });
 
-test('goalkeeper: a straight shot is saved and recorded', () => {
-  const { m, input } = shotScenario({ fromX: 1000, fromY: 488, seed: 42 });
-  input.shootHeld = true;
-  run(m, input, 30 * DT);
-  input.shootHeld = false;
-  stepMatch(m, DT, input);
+test('user shot aim: default aims at the far post away from the keeper', () => {
+  const m = createMatch({ seed: 1 });
+  const u = getUserPlayer(m);
+  const gk = m.players.find((p) => p.team === 'away' && p.gk);
+  const CY = MATCH.cy;
+
+  // Keeper low -> shoot high; keeper high -> shoot low.
+  gk.y = CY + 12;
+  assert.ok(pickUserShotAim(m, u, {}) < CY - 25, 'keeper low -> top corner');
+  gk.y = CY - 12;
+  assert.ok(pickUserShotAim(m, u, {}) > CY + 25, 'keeper high -> bottom corner');
+
+  // Keeper central -> far post from the shooter's side.
+  gk.y = CY;
+  u.y = CY - 20;
+  assert.ok(pickUserShotAim(m, u, {}) > CY + 25, 'shooter high + keeper central -> low corner');
+  u.y = CY + 20;
+  assert.ok(pickUserShotAim(m, u, {}) < CY - 25, 'shooter low + keeper central -> high corner');
+  u.y = CY;
+  assert.ok(Math.abs(pickUserShotAim(m, u, {}) - CY) > 25, 'central shooter never aims at the keeper');
+
+  // Explicit up/down always wins.
+  gk.y = CY + 15;
+  assert.ok(pickUserShotAim(m, u, { moveY: -1 }) < CY - 25);
+  gk.y = CY - 15;
+  assert.ok(pickUserShotAim(m, u, { moveY: 1 }) > CY + 25);
+});
+
+test('bug regression: default (no aim input) shots can beat the keeper', () => {
+  // Before the fix, a central shooter with no up/down aim hit the near post
+  // (straight at the keeper): 0 goals in 40 identical trials. With far-post
+  // aim the same shot converts regularly.
+  const outcomes = { goal: 0, save: 0, other: 0 };
+  for (let seed = 1; seed <= 20; seed++) {
+    const m = createMatch({ seed });
+    const input = createEmptyInput();
+    run(m, input, 1.4);
+    const u = getUserPlayer(m);
+    const gk = m.players.find((p) => p.team === 'away' && p.gk);
+    let k = 0;
+    for (const p of m.players) {
+      p.captureCooldown = 0;
+      p.tackleCooldown = 5;
+      p.recover = 0;
+      if (p.team === 'away' && !p.gk) {
+        p.x = 640 + (k % 5) * 20;
+        p.y = 300 + k * 22;
+        p.vx = 0;
+        p.vy = 0;
+        k++;
+      } else if (p.team === 'home' && !p.gk && p.id !== u.id) {
+        p.x = 560 + p.idx * 8;
+        p.y = 320 + p.idx * 22;
+        p.vx = 0;
+        p.vy = 0;
+      }
+    }
+    gk.x = 1122;
+    gk.y = MATCH.cy;
+    gk.vx = 0;
+    gk.vy = 0;
+    u.x = 1000;
+    u.y = MATCH.cy;
+    u.vx = 0;
+    u.vy = 0;
+    u.facing = 0;
+    m.ball.owner = u;
+    m.ball.x = 1011;
+    m.ball.y = MATCH.cy;
+    m.ball.vx = 0;
+    m.ball.vy = 0;
+    m.teamShootCooldown.home = 0;
+    m.teamShootCooldown.away = 0;
+    m.userSwitchLock = 3;
+    m.events.length = 0;
+    run(m, input, 0.4); // keeper and striker settle; no movement keys held
+
+    input.shootHeld = true;
+    run(m, input, 0.4);
+    input.shootHeld = false;
+    stepMatch(m, DT, input);
+
+    let outcome = null;
+    for (let i = 0; i < 140 && !outcome; i++) {
+      stepMatch(m, DT, input);
+      for (const e of m.events.splice(0)) {
+        if (e.type === 'goal' || e.type === 'save') outcome = e.type;
+      }
+    }
+    if (outcome === 'goal') outcomes.goal++;
+    else if (outcome === 'save') outcomes.save++;
+    else outcomes.other++;
+  }
+  assert.ok(outcomes.goal >= 5, `default shots score regularly (got ${JSON.stringify(outcomes)})`);
+  assert.ok(outcomes.save >= 1, `keeper still saves some shots (got ${JSON.stringify(outcomes)})`);
+  assert.ok(outcomes.goal + outcomes.save >= 15, `most shots are on target (got ${JSON.stringify(outcomes)})`);
+});
+
+test('goalkeeper: a straight central shot is saved and recorded', () => {
+  const { m, input, striker } = shotScenario({ fromX: 1000, fromY: 488, seed: 42 });
+  // Default user shots now aim for a corner, so aim this one explicitly at
+  // the keeper (centre of the goal) to exercise the save path.
+  m.teamShootCooldown.home = 0;
+  shootBall(m, striker, { aimY: MATCH.cy, power: 0.8, accuracy: 0 });
   run(m, input, 1.2);
   const events = drain(m);
   const save = events.find((e) => e.type === 'save');

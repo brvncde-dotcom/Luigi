@@ -1106,3 +1106,8 @@ export function createStadiumRenderer(crowd) {
     },
   };
 }
+
+// Screen-space scoreboard overlay reused by the 3D view.
+export function drawScoreboardOverlay(c, app, time) {
+  drawScoreboard(c, time, Boolean(app.reducedMotion), app.match);
+}

@@ -1,9 +1,9 @@
 {
   "name": "baercelona-vs-bavaria",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
-  "description": "Baercelona vs Bavaria Munich — a browser soccer game. Step 2: 11 v 11 match with a live stadium crowd.",
+  "description": "Baercelona vs Bavaria Munich — a browser soccer game: 11 v 11 match, Luigi in goal, live crowd, 3D stadium view and Slow/Medium/High pace.",
   "scripts": {
     "start": "python3 -m http.server 5173",
     "test": "node --test tests/*.test.mjs"

@@ -1379,6 +1379,23 @@ function resolveLooseBall(match, prevX, prevY) {
 // User actions
 // ---------------------------------------------------------------------------
 
+// Where a user shot is aimed. Holding up/down picks that corner explicitly;
+// otherwise the shot is placed at the far post — away from the goalkeeper
+// (previously the default aim pointed at the near post, straight at the
+// keeper, which made central shots almost impossible to score).
+export function pickUserShotAim(match, user, input = {}) {
+  const moveY = input.moveY || 0;
+  if (moveY < -0.35) return CY - 31; // explicit top corner
+  if (moveY > 0.35) return CY + 31; // explicit bottom corner
+
+  const gk = match.players.find((o) => o.team !== user.team && o.gk);
+  let dir;
+  if (gk && gk.y > CY + 2.5) dir = -1; // keeper is low -> shoot high
+  else if (gk && gk.y < CY - 2.5) dir = 1; // keeper is high -> shoot low
+  else dir = user.y >= CY ? -1 : 1; // keeper central -> far post from the shooter's side
+  return CY + dir * 31;
+}
+
 function handleUserActions(match, input, flags, dt) {
   const ball = match.ball;
   let user = getUserPlayer(match);
@@ -1415,13 +1432,10 @@ function handleUserActions(match, input, flags, dt) {
       match.shotCharge = Math.min(1, match.shotCharge + dt / MATCH.shotChargeTime);
     } else if (match.shotHeldPrev || match.shotCharge > 0) {
       const gx = goalXFor(user.team);
-      let aimY = CY + clamp((user.y - CY) * 0.55, -26, 26);
-      if (input.moveY > 0.35) aimY = CY + 31;
-      else if (input.moveY < -0.35) aimY = CY - 31;
       const pressure = nearestOpponent(match, user).d < 26 ? 1 : 0;
       const dGoal = dist(user.x, user.y, gx, CY);
       shootBall(match, user, {
-        aimY,
+        aimY: pickUserShotAim(match, user, input),
         power: 0.5 + 0.5 * clamp01(match.shotCharge),
         accuracy: 0.028 + pressure * 0.03 + dGoal * 0.00007,
       });
@@ -1519,7 +1533,9 @@ export function stepMatch(match, dt, input) {
   input.switchPressed = false;
   const flags = { passPressed, switchPressed };
 
-  dt = Math.min(Math.max(dt, 0), 0.05);
+  // Allow up to 0.08 s so High pace (1.35x) keeps its boost even if a slow
+  // device renders below 60 fps (0.05 s frame cap * 1.35 = 0.0675 s).
+  dt = Math.min(Math.max(dt, 0), 0.08);
   if (dt <= 0) return;
 
   match.time += dt;

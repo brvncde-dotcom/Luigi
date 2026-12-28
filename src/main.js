@@ -1,7 +1,8 @@
-import { TEAMS, TEAM_ORDER } from './config.js';
+import { TEAMS, TEAM_ORDER, PACE_PRESETS, PACE_ORDER } from './config.js';
 import { generateCrowd } from './crowd-model.js';
 import { bakeCrowdLayers } from './crowd.js';
-import { createStadiumRenderer } from './stadium.js';
+import { createStadiumRenderer, drawScoreboardOverlay } from './stadium.js';
+import { createView3DRenderer } from './view3d.js';
 import { CrowdAudio } from './audio.js';
 import { drawCrest } from './crests.js';
 import { clamp } from './utils.js';
@@ -28,7 +29,11 @@ const INITIAL_SEED = 20261227;
 const crowd = generateCrowd();
 bakeCrowdLayers(crowd, 2);
 const renderer = createStadiumRenderer(crowd);
+const view3d = createView3DRenderer();
 const audio = new CrowdAudio();
+const urlParams = new URLSearchParams(window.location.search);
+const initialView3D = urlParams.get('view') === '3d';
+const initialPace = PACE_PRESETS[urlParams.get('pace')] ? urlParams.get('pace') : 'medium';
 const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 const inputState = createEmptyInput();
@@ -44,6 +49,8 @@ const app = {
   waveStart: -Infinity,
   reducedMotion: motionQuery.matches,
   soundOn: false,
+  view3d: initialView3D,
+  pace: initialPace,
   match: createMatch({ seed: INITIAL_SEED }),
 };
 
@@ -52,6 +59,7 @@ const btnCheer = document.getElementById('btn-cheer');
 const btnOla = document.getElementById('btn-ola');
 const btnLineups = document.getElementById('btn-lineups');
 const btnSound = document.getElementById('btn-sound');
+const btnView3d = document.getElementById('btn-view3d');
 const btnCloseLineups = document.getElementById('btn-close-lineups');
 const btnRematch = document.getElementById('btn-rematch');
 const hint = document.getElementById('hint');
@@ -73,6 +81,7 @@ let ch = 0;
 let dpr = 1;
 let view = null;
 let backdrop = null;
+let backdrop3d = null;
 
 function resize() {
   cw = Math.max(1, window.innerWidth);
@@ -87,6 +96,9 @@ function resize() {
   const result = renderer.ensureBackdrop({ cw, ch, dpr });
   backdrop = result.backdrop;
   view = result.view;
+  if (app.view3d) {
+    backdrop3d = view3d.ensureBackdrop({ cw, ch, dpr, view });
+  }
 }
 
 let resizeTimer = 0;
@@ -112,9 +124,11 @@ function frame(now) {
   lastFrame = now;
   app.time += dt;
 
-  // Pause the match while the line-up drawer is open.
+  // Pause the match while the line-up drawer is open. Pace scales the whole
+  // simulation step (players, ball, timers and the match clock).
   if (!drawerOpen && controls) {
-    stepMatch(app.match, dt, controls.input);
+    const pace = PACE_PRESETS[app.pace] || PACE_PRESETS.medium;
+    stepMatch(app.match, dt * pace.multiplier, controls.input);
     handleMatchEvents();
   }
 
@@ -122,11 +136,19 @@ function frame(now) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
-    ctx.drawImage(backdrop, 0, 0);
 
     const s = dpr * view.scale;
-    ctx.setTransform(s, 0, 0, s, dpr * view.ox, dpr * view.oy);
-    renderer.render(ctx, app, app.time);
+    if (app.view3d) {
+      if (!backdrop3d) backdrop3d = view3d.ensureBackdrop({ cw, ch, dpr, view });
+      ctx.drawImage(backdrop3d, 0, 0);
+      ctx.setTransform(s, 0, 0, s, dpr * view.ox, dpr * view.oy);
+      view3d.render(ctx, app, app.time);
+      drawScoreboardOverlay(ctx, app, app.time);
+    } else {
+      ctx.drawImage(backdrop, 0, 0);
+      ctx.setTransform(s, 0, 0, s, dpr * view.ox, dpr * view.oy);
+      renderer.render(ctx, app, app.time);
+    }
 
     if (!started) {
       started = true;
@@ -216,6 +238,53 @@ function triggerOla() {
   app.waveStart = app.time;
   audio.ola();
   pulseButton(btnOla);
+}
+
+// ---- 2D / 3D view switch ---------------------------------------------------
+
+function setView3D(enabled, options = {}) {
+  const next = Boolean(enabled);
+  const changed = app.view3d !== next;
+  app.view3d = next;
+  stage.classList.toggle('view-3d', next);
+  if (btnView3d) {
+    btnView3d.setAttribute('aria-pressed', String(next));
+    btnView3d.title = next ? 'Switch to 2D view (V)' : 'Switch to 3D view (V)';
+  }
+  if (next && view) {
+    backdrop3d = view3d.ensureBackdrop({ cw, ch, dpr, view });
+  }
+  if (changed) {
+    lastFrame = performance.now();
+    if (options.announce !== false) {
+      showToast(next ? '3D view on' : '2D view on', 1000);
+    }
+  }
+}
+
+function toggleView3D() {
+  setView3D(!app.view3d);
+}
+
+// ---- Match pace: Slow / Medium / High --------------------------------------
+
+function setPace(pace, options = {}) {
+  const preset = PACE_PRESETS[pace];
+  if (!preset) return;
+  const changed = app.pace !== pace;
+  app.pace = pace;
+  stage.dataset.pace = pace;
+  for (const btn of document.querySelectorAll('button[data-pace]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.pace === pace));
+  }
+  if (changed && options.announce !== false) {
+    showToast(`Match pace: ${preset.label} (${preset.multiplier}×)`, 1000);
+  }
+}
+
+function cyclePace() {
+  const idx = PACE_ORDER.indexOf(app.pace);
+  setPace(PACE_ORDER[(idx + 1 + PACE_ORDER.length) % PACE_ORDER.length]);
 }
 
 async function toggleSound(force) {
@@ -461,6 +530,9 @@ controls = createControls({
     cheer: () => triggerCheer(),
     ola: () => triggerOla(),
     toggleSound: () => toggleSound(),
+    toggleView3d: () => toggleView3D(),
+    setPace: (pace) => setPace(pace),
+    cyclePace: () => cyclePace(),
     openLineups,
     closeLineups,
     rematch,
@@ -471,6 +543,8 @@ controls = createControls({
 
 buildLineups();
 resize();
+setView3D(app.view3d, { announce: false });
+setPace(app.pace, { announce: false });
 showKickoffBanner();
 requestAnimationFrame(frame);
 
@@ -499,6 +573,18 @@ window.__soccer = {
       crowd: { ...crowd.stats },
       layers: crowd.layerOrder ? crowd.layerOrder.length : 0,
       backdrop: Boolean(backdrop),
+      view3d: app.view3d,
+      backdrop3d: Boolean(backdrop3d),
+      view3dButton: {
+        pressed: btnView3d ? btnView3d.getAttribute('aria-pressed') : null,
+        title: btnView3d ? btnView3d.title : null,
+      },
+      pace: app.pace,
+      paceMultiplier: (PACE_PRESETS[app.pace] || PACE_PRESETS.medium).multiplier,
+      paceButtons: [...document.querySelectorAll('button[data-pace]')].map((b) => ({
+        pace: b.dataset.pace,
+        pressed: b.getAttribute('aria-pressed'),
+      })),
       view: view ? { ...view } : null,
       canvas: { width: canvas.width, height: canvas.height, dpr },
       hint: hint ? hint.textContent : null,
