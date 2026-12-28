@@ -67,7 +67,7 @@ A gold ring + chevron marks your active player. The dashed white ring marks the 
 
 **From Step 1 (unchanged)**
 - Bären Arena: floodlit bowl, roof ring, four light rigs, tiered stands, tunnel, mown pitch, goals, corner flags, scrolling LED boards and the hanging scoreboard.
-- 4,189 generated spectators in 16 sectors (1,918 home, 1,993 away, 278 neutral), 229 animated fans, 24 flags, phone lights, camera flashes, tifos, Cheer and La Ola.
+- 4,160 generated spectators in 16 sectors (1,931 home, 1,981 away, 248 neutral), 232 animated fans, 24 flags, phone lights, camera flashes, tifos, Cheer and La Ola.
 
 ## Project layout
 
