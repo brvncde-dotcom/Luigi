@@ -1,0 +1,11 @@
+{
+  "name": "baercelona-vs-bavaria",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Baercelona vs Bavaria Munich — a browser soccer game. Step 2: 11 v 11 match with a live stadium crowd.",
+  "scripts": {
+    "start": "python3 -m http.server 5173",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

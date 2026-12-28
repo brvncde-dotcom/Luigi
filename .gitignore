@@ -1,0 +1,13 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Dependencies (the game itself has none)
+node_modules/
+
+# Logs / local scratch
+*.log
+npm-debug.log*
+*.local

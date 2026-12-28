@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#040a16" />
+  <meta name="description" content="Baercelona vs Bavaria Munich — a browser soccer game. 22 players, live score, and an animated stadium crowd." />
+  <title>Baercelona vs Bavaria Munich · Bären Arena</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308142b'/%3E%3Ccircle cx='32' cy='32' r='20' fill='%232f8c4a'/%3E%3Cpath d='M32 12v40M12 32h40' stroke='%23fff' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='7' fill='none' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main class="stage" id="stage">
+    <canvas
+      id="scene"
+      class="stage__canvas"
+      role="img"
+      aria-label="The Bären Arena at night: Baercelona, in blue and crimson, attack the right-hand goal against Bavaria Munich, in red and white. Twenty-two players are on the pitch, with the live score and match clock on the scoreboard above."
+    >
+      Baercelona vs Bavaria Munich — Bären Arena. Your browser needs canvas support to show the stadium and the match.
+    </canvas>
+    <div class="stage__vignette" aria-hidden="true"></div>
+
+    <header class="hud hud--top">
+      <div class="brand glass" aria-label="Matchday build progress">
+        <span class="brand__badge" aria-hidden="true">2</span>
+        <div class="brand__text">
+          <p class="brand__eyebrow">Matchday 01 · Step 2 of 3</p>
+          <h1 class="brand__title">Match live</h1>
+        </div>
+      </div>
+
+      <nav class="hud__actions" aria-label="Game options">
+        <button
+          id="btn-lineups"
+          class="chip-btn"
+          type="button"
+          aria-label="Show line-ups"
+          aria-haspopup="dialog"
+          aria-controls="lineups"
+          aria-expanded="false"
+          title="Show line-ups (L)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 6.5h14M5 12h14M5 17.5h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+            <circle cx="18" cy="17.5" r="2" fill="currentColor" />
+          </svg>
+          <span class="chip-btn__label">Line-ups</span>
+          <span class="kbd" aria-hidden="true">L</span>
+        </button>
+
+        <button
+          id="btn-sound"
+          class="chip-btn chip-btn--sound"
+          type="button"
+          aria-label="Toggle crowd sound"
+          aria-pressed="false"
+          title="Toggle crowd sound (M)"
+        >
+          <svg class="icon-sound" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9.5v5h3.6L12 18V6L7.6 9.5H4Z" fill="currentColor" />
+            <path class="icon-sound__wave" d="M15.2 9.2a4.2 4.2 0 0 1 0 5.6M17.8 6.8a7.8 7.8 0 0 1 0 10.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            <path class="icon-sound__slash" d="M4.5 4.5l15 15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+          </svg>
+          <span class="chip-btn__label">Sound off</span>
+          <span class="kbd" aria-hidden="true">M</span>
+        </button>
+      </nav>
+    </header>
+
+    <footer class="hud hud--bottom">
+      <div class="dock glass" role="group" aria-label="Match and crowd controls">
+        <button id="btn-pass" class="dock__btn dock__btn--play" type="button" title="Pass (J)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 12h12M11 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span>Pass</span>
+          <span class="kbd" aria-hidden="true">J</span>
+        </button>
+        <button id="btn-shoot" class="dock__btn dock__btn--primary" type="button" title="Hold to charge a shot, release to shoot (Space)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="7.2" fill="none" stroke="currentColor" stroke-width="1.8" />
+            <circle cx="12" cy="12" r="2.3" fill="currentColor" />
+            <path d="M12 2.6v3M12 18.4v3M2.6 12h3M18.4 12h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <span>Shoot</span>
+          <span class="kbd" aria-hidden="true">Space</span>
+        </button>
+        <span class="dock__sep" aria-hidden="true"></span>
+        <button id="btn-cheer" class="dock__btn dock__btn--ghost" type="button" title="Cheer (C)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M11 2.5l1.7 5 5 1.7-5 1.7L11 16l-1.7-5.1-5-1.7 5-1.7L11 2.5Z" fill="currentColor" />
+            <path d="M18.5 14.5l.8 2.5 2.5.8-2.5.8-.8 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.5Z" fill="currentColor" opacity=".8" />
+          </svg>
+          <span>Cheer</span>
+          <span class="kbd" aria-hidden="true">C</span>
+        </button>
+        <button id="btn-ola" class="dock__btn dock__btn--ghost" type="button" title="Start La Ola (O)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 15.2c2.5 0 2.5-4.2 5-4.2s2.5 4.2 5 4.2 2.5-4.2 5-4.2 2.5 4.2 3 4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path d="M3 9.4c2.5 0 2.5-3.6 5-3.6s2.5 3.6 5 3.6 2.5-3.6 5-3.6c1.1 0 1.9.8 2.5 1.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".55" />
+          </svg>
+          <span>La Ola</span>
+          <span class="kbd" aria-hidden="true">O</span>
+        </button>
+      </div>
+      <p class="hint" id="hint">WASD / arrows move · Shift sprint · Q switch · J pass · hold Space to shoot</p>
+    </footer>
+
+    <!-- Touch controls (shown on coarse pointers / after the first touch) -->
+    <div class="touch-controls" id="touch-controls">
+      <div class="touch-crowd" role="group" aria-label="Crowd actions">
+        <button id="btn-touch-cheer" class="touch-round" type="button" aria-label="Cheer the teams on" title="Cheer">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M11 2.5l1.7 5 5 1.7-5 1.7L11 16l-1.7-5.1-5-1.7 5-1.7L11 2.5Z" fill="currentColor" />
+            <path d="M18.5 14.5l.8 2.5 2.5.8-2.5.8-.8 2.5-.8-2.5-2.5-.8 2.5-.8.8-2.5Z" fill="currentColor" opacity=".8" />
+          </svg>
+        </button>
+        <button id="btn-touch-ola" class="touch-round" type="button" aria-label="Start La Ola" title="La Ola">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 15.2c2.5 0 2.5-4.2 5-4.2s2.5 4.2 5 4.2 2.5-4.2 5-4.2 2.5 4.2 3 4.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+            <path d="M3 9.4c2.5 0 2.5-3.6 5-3.6s2.5 3.6 5 3.6 2.5-3.6 5-3.6c1.1 0 1.9.8 2.5 1.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity=".55" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="joystick" id="joystick" role="group" aria-label="Movement joystick">
+        <div class="joystick__ring" aria-hidden="true"></div>
+        <div class="joystick__knob" id="joystick-knob" aria-hidden="true"></div>
+        <span class="joystick__label" aria-hidden="true">MOVE</span>
+      </div>
+
+      <div class="touch-actions" role="group" aria-label="Match actions">
+        <button id="btn-touch-sprint" class="touch-btn touch-btn--sprint" type="button" aria-label="Hold to sprint">Sprint</button>
+        <button id="btn-touch-pass" class="touch-btn touch-btn--pass" type="button" aria-label="Pass">Pass</button>
+        <button id="btn-touch-shoot" class="touch-btn touch-btn--shoot" type="button" aria-label="Hold to charge, release to shoot">Shoot</button>
+      </div>
+    </div>
+
+    <div class="match-banner" id="match-banner" role="status" aria-live="polite">
+      <p class="match-banner__kicker" id="banner-kicker"></p>
+      <p class="match-banner__title" id="banner-title"></p>
+      <p class="match-banner__detail" id="banner-detail"></p>
+      <button class="match-banner__btn" id="btn-rematch" type="button" hidden>
+        Rematch <span class="kbd" aria-hidden="true">Enter</span>
+      </button>
+    </div>
+
+    <div class="match-toast" id="match-toast" role="status" aria-live="polite"></div>
+
+    <div id="scrim" class="scrim" aria-hidden="true"></div>
+
+    <aside
+      id="lineups"
+      class="drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="lineups-title"
+      aria-hidden="true"
+      inert
+    >
+      <header class="drawer__head">
+        <div>
+          <p class="drawer__eyebrow">Starting XI · 11 v 11</p>
+          <h2 class="drawer__title" id="lineups-title">Team line-ups</h2>
+        </div>
+        <button id="btn-close-lineups" class="icon-btn" type="button" aria-label="Close line-ups" title="Close (Esc)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+      <div id="lineups-body" class="drawer__body"></div>
+      <footer class="drawer__foot">
+        <span class="drawer__dot" aria-hidden="true"></span>
+        <p><strong>You control Baercelona.</strong> Move with WASD / arrows or the joystick, pass with J / Pass, and hold Space / Shoot to fire.</p>
+      </footer>
+    </aside>
+
+    <noscript>
+      <div class="noscript">This game needs JavaScript to draw the stadium, the crowd and the match.</div>
+    </noscript>
+  </main>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

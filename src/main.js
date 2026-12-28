@@ -1,0 +1,536 @@
+import { TEAMS, TEAM_ORDER } from './config.js';
+import { generateCrowd } from './crowd-model.js';
+import { bakeCrowdLayers } from './crowd.js';
+import { createStadiumRenderer } from './stadium.js';
+import { CrowdAudio } from './audio.js';
+import { drawCrest } from './crests.js';
+import { clamp } from './utils.js';
+import {
+  createMatch,
+  stepMatch,
+  createEmptyInput,
+  getUserPlayer,
+  formatClock,
+  phaseLabel,
+} from './match.js';
+import { createControls } from './controls.js';
+
+const stage = document.getElementById('stage');
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d', { alpha: false });
+if (!ctx) throw new Error('Canvas 2D is not supported in this browser.');
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+const INITIAL_SEED = 20261227;
+const crowd = generateCrowd();
+bakeCrowdLayers(crowd, 2);
+const renderer = createStadiumRenderer(crowd);
+const audio = new CrowdAudio();
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+const inputState = createEmptyInput();
+let controls = null;
+
+let drawerOpen = false;
+let lastFocus = null;
+let rematchCount = 0;
+
+const app = {
+  time: 0,
+  cheerStart: -Infinity,
+  waveStart: -Infinity,
+  reducedMotion: motionQuery.matches,
+  soundOn: false,
+  match: createMatch({ seed: INITIAL_SEED }),
+};
+
+// DOM references.
+const btnCheer = document.getElementById('btn-cheer');
+const btnOla = document.getElementById('btn-ola');
+const btnLineups = document.getElementById('btn-lineups');
+const btnSound = document.getElementById('btn-sound');
+const btnCloseLineups = document.getElementById('btn-close-lineups');
+const btnRematch = document.getElementById('btn-rematch');
+const hint = document.getElementById('hint');
+const drawer = document.getElementById('lineups');
+const scrim = document.getElementById('scrim');
+const lineupsBody = document.getElementById('lineups-body');
+const banner = document.getElementById('match-banner');
+const bannerKicker = document.getElementById('banner-kicker');
+const bannerTitle = document.getElementById('banner-title');
+const bannerDetail = document.getElementById('banner-detail');
+const toastEl = document.getElementById('match-toast');
+
+// ---------------------------------------------------------------------------
+// Viewport & render loop
+// ---------------------------------------------------------------------------
+
+let cw = 0;
+let ch = 0;
+let dpr = 1;
+let view = null;
+let backdrop = null;
+
+function resize() {
+  cw = Math.max(1, window.innerWidth);
+  ch = Math.max(1, window.innerHeight);
+  dpr = clamp(window.devicePixelRatio || 1, 1, 2);
+  const bw = Math.max(1, Math.round(cw * dpr));
+  const bh = Math.max(1, Math.round(ch * dpr));
+  if (canvas.width !== bw || canvas.height !== bh) {
+    canvas.width = bw;
+    canvas.height = bh;
+  }
+  const result = renderer.ensureBackdrop({ cw, ch, dpr });
+  backdrop = result.backdrop;
+  view = result.view;
+}
+
+let resizeTimer = 0;
+function scheduleResize() {
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(resize, 80);
+}
+
+window.addEventListener('resize', scheduleResize);
+window.addEventListener('orientationchange', scheduleResize);
+
+if (typeof motionQuery.addEventListener === 'function') {
+  motionQuery.addEventListener('change', (event) => {
+    app.reducedMotion = event.matches;
+  });
+}
+
+let lastFrame = performance.now();
+let started = false;
+
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
+  lastFrame = now;
+  app.time += dt;
+
+  // Pause the match while the line-up drawer is open.
+  if (!drawerOpen && controls) {
+    stepMatch(app.match, dt, controls.input);
+    handleMatchEvents();
+  }
+
+  if (backdrop && view) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(backdrop, 0, 0);
+
+    const s = dpr * view.scale;
+    ctx.setTransform(s, 0, 0, s, dpr * view.ox, dpr * view.oy);
+    renderer.render(ctx, app, app.time);
+
+    if (!started) {
+      started = true;
+      stage.classList.add('is-ready');
+    }
+  }
+
+  requestAnimationFrame(frame);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) lastFrame = performance.now();
+});
+
+// ---------------------------------------------------------------------------
+// Banner / toast
+// ---------------------------------------------------------------------------
+
+let bannerTimer = 0;
+let toastTimer = 0;
+
+function showBanner({ kicker, title, detail = '', tone = 'neutral', hold = 2400, rematch = false }) {
+  if (!banner) return;
+  window.clearTimeout(bannerTimer);
+  bannerKicker.textContent = kicker;
+  bannerTitle.textContent = title;
+  bannerDetail.textContent = detail;
+  banner.classList.remove('tone-home', 'tone-away', 'tone-neutral');
+  banner.classList.add(`tone-${tone}`);
+  if (btnRematch) btnRematch.hidden = !rematch;
+  banner.dataset.rematch = rematch ? 'true' : 'false';
+  banner.classList.add('is-visible');
+  if (!rematch) {
+    bannerTimer = window.setTimeout(() => {
+      banner.classList.remove('is-visible');
+    }, hold);
+  }
+}
+
+function hideBanner() {
+  if (!banner) return;
+  window.clearTimeout(bannerTimer);
+  banner.classList.remove('is-visible');
+  banner.dataset.rematch = 'false';
+  if (btnRematch) btnRematch.hidden = true;
+}
+
+function showToast(text, hold = 1200) {
+  if (!toastEl) return;
+  window.clearTimeout(toastTimer);
+  toastEl.textContent = text;
+  toastEl.classList.add('is-visible');
+  toastTimer = window.setTimeout(() => toastEl.classList.remove('is-visible'), hold);
+}
+
+function showKickoffBanner() {
+  showBanner({
+    kicker: 'KICK-OFF',
+    title: 'Baercelona get us underway',
+    detail: 'You control Baercelona  ·  Beat Bavaria Munich',
+    tone: 'home',
+    hold: 2500,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Crowd & audio actions
+// ---------------------------------------------------------------------------
+
+function pulseButton(btn) {
+  if (!btn) return;
+  btn.classList.remove('is-fired');
+  // Force a reflow so the animation restarts on repeated presses.
+  void btn.offsetWidth;
+  btn.classList.add('is-fired');
+  window.setTimeout(() => btn.classList.remove('is-fired'), 460);
+}
+
+function triggerCheer(options = {}) {
+  app.cheerStart = app.time;
+  audio.cheer();
+  pulseButton(btnCheer);
+  if (options.horn) audio.goalHorn();
+}
+
+function triggerOla() {
+  app.waveStart = app.time;
+  audio.ola();
+  pulseButton(btnOla);
+}
+
+async function toggleSound(force) {
+  const want = typeof force === 'boolean' ? force : !app.soundOn;
+  const on = await audio.setEnabled(want);
+  app.soundOn = on;
+
+  if (btnSound) {
+    btnSound.setAttribute('aria-pressed', String(on));
+    btnSound.title = on ? 'Mute crowd sound (M)' : 'Turn crowd sound on (M)';
+    const label = btnSound.querySelector('.chip-btn__label');
+    if (label) label.textContent = on ? 'Sound on' : 'Sound off';
+  }
+  if (want && !on && !audio.supported) {
+    showToast('Crowd sound is not supported here', 1600);
+  }
+  return on;
+}
+
+function handleMatchEvents() {
+  const m = app.match;
+  for (const ev of m.events.splice(0)) {
+    if (ev.type === 'goal') {
+      const teamName = ev.team === 'home' ? TEAMS.baercelona.displayName : TEAMS.bavaria.displayName;
+      showBanner({
+        kicker: 'GOAL!',
+        title: `${teamName} score!`,
+        detail: `${ev.ownGoal ? 'Own goal · ' : ''}${ev.scorerName} (#${ev.scorerNumber}) · ${ev.minute}' · ${ev.score.home} : ${ev.score.away}`,
+        tone: ev.team,
+        hold: 2550,
+      });
+      triggerCheer({ horn: true });
+    } else if (ev.type === 'save') {
+      showToast(`Save! ${ev.keeper}`, 1050);
+      audio.ooh();
+    } else if (ev.type === 'halftime') {
+      showBanner({
+        kicker: 'HALF-TIME',
+        title: `${ev.score.home} : ${ev.score.away}`,
+        detail: `${TEAMS.baercelona.displayName} vs ${TEAMS.bavaria.displayName}`,
+        tone: 'neutral',
+        hold: 2150,
+      });
+      audio.whistle(false);
+    } else if (ev.type === 'secondHalf') {
+      showBanner({
+        kicker: 'SECOND HALF',
+        title: 'Bavaria Munich kick off',
+        detail: 'Back under way at the Bären Arena',
+        tone: 'neutral',
+        hold: 1700,
+      });
+    } else if (ev.type === 'fulltime') {
+      const { home, away } = ev.score;
+      const tone = home > away ? 'home' : away > home ? 'away' : 'neutral';
+      const detail = home > away
+        ? 'Baercelona win at the Bären Arena!'
+        : away > home
+          ? 'Bavaria Munich take the win!'
+          : 'A hard-fought draw at the Bären Arena';
+      showBanner({
+        kicker: 'FULL-TIME',
+        title: `${home} : ${away}`,
+        detail,
+        tone,
+        rematch: true,
+      });
+      triggerCheer();
+      audio.whistle(true);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rematch
+// ---------------------------------------------------------------------------
+
+function rematch() {
+  window.clearTimeout(bannerTimer);
+  window.clearTimeout(toastTimer);
+  hideBanner();
+  toastEl?.classList.remove('is-visible');
+  rematchCount += 1;
+  app.match = createMatch({ seed: INITIAL_SEED + rematchCount * 7919 });
+  controls?.clear();
+  lastFrame = performance.now();
+  showKickoffBanner();
+}
+
+// ---------------------------------------------------------------------------
+// Line-up drawer
+// ---------------------------------------------------------------------------
+
+function makeCrestCanvas(teamId, size) {
+  const cv = document.createElement('canvas');
+  const scale = 2;
+  cv.width = size * scale;
+  cv.height = size * scale;
+  cv.style.width = `${size}px`;
+  cv.style.height = `${size}px`;
+  cv.setAttribute('aria-hidden', 'true');
+  const c = cv.getContext('2d');
+  c.scale(scale, scale);
+  drawCrest(c, teamId, size / 2, size / 2, size * 0.92);
+  return cv;
+}
+
+function buildLineups() {
+  if (!lineupsBody) return;
+  const frag = document.createDocumentFragment();
+
+  for (const id of TEAM_ORDER) {
+    const team = TEAMS[id];
+    const isUserTeam = id === 'baercelona';
+    const section = document.createElement('section');
+    section.className = 'lineup';
+    section.style.setProperty('--team-primary', team.colors.primary);
+    section.style.setProperty('--team-secondary', team.colors.secondary);
+    section.setAttribute('aria-labelledby', `lineup-${id}`);
+
+    const head = document.createElement('div');
+    head.className = 'lineup__head';
+
+    const crestWrap = document.createElement('div');
+    crestWrap.className = 'lineup__crest';
+    crestWrap.appendChild(makeCrestCanvas(id, 44));
+
+    const meta = document.createElement('div');
+    meta.className = 'lineup__meta';
+    const side = document.createElement('p');
+    side.className = 'lineup__side';
+    side.textContent = `${team.side} · Starting XI${isUserTeam ? ' · Your team' : ''}`;
+    const name = document.createElement('h3');
+    name.className = 'lineup__team';
+    name.id = `lineup-${id}`;
+    name.textContent = team.displayName;
+    const motto = document.createElement('p');
+    motto.className = 'lineup__motto';
+    motto.textContent = `“${team.motto}”`;
+    meta.append(side, name, motto);
+
+    const formation = document.createElement('div');
+    formation.className = 'lineup__formation';
+    formation.append(team.formation);
+    const formationLabel = document.createElement('small');
+    formationLabel.textContent = 'Formation';
+    formation.append(formationLabel);
+
+    head.append(crestWrap, meta, formation);
+
+    const list = document.createElement('ul');
+    list.className = 'lineup__list';
+    for (const player of team.squad) {
+      const li = document.createElement('li');
+      li.className = 'lineup__player';
+
+      const num = document.createElement('span');
+      num.className = 'lineup__num';
+      num.textContent = String(player.number);
+
+      const playerName = document.createElement('span');
+      playerName.className = 'lineup__player-name';
+      playerName.textContent = player.name;
+
+      const pos = document.createElement('span');
+      pos.className = 'lineup__pos';
+      pos.textContent = player.position;
+
+      li.append(num, playerName, pos);
+      list.append(li);
+    }
+
+    section.append(head, list);
+    frag.append(section);
+  }
+
+  lineupsBody.replaceChildren(frag);
+}
+
+function openLineups() {
+  if (drawerOpen || !drawer || !scrim) return;
+  drawerOpen = true;
+  controls?.clear();
+  lastFocus = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+    ? document.activeElement
+    : null;
+
+  // Keep the full-time banner (and its Rematch button) for when the drawer closes.
+  if (app.match.state !== 'fulltime') hideBanner();
+  drawer.classList.add('is-open');
+  drawer.removeAttribute('inert');
+  drawer.setAttribute('aria-hidden', 'false');
+  scrim.classList.add('is-visible');
+  scrim.setAttribute('aria-hidden', 'false');
+  btnLineups?.setAttribute('aria-expanded', 'true');
+
+  window.setTimeout(() => btnCloseLineups?.focus({ preventScroll: true }), 80);
+}
+
+function closeLineups() {
+  if (!drawerOpen || !drawer || !scrim) return;
+  drawerOpen = false;
+
+  drawer.classList.remove('is-open');
+  drawer.setAttribute('inert', '');
+  drawer.setAttribute('aria-hidden', 'true');
+  scrim.classList.remove('is-visible');
+  scrim.setAttribute('aria-hidden', 'true');
+  btnLineups?.setAttribute('aria-expanded', 'false');
+
+  if (lastFocus && lastFocus !== btnLineups && document.contains(lastFocus)) {
+    lastFocus.focus({ preventScroll: true });
+  }
+  lastFocus = null;
+  controls?.clear();
+  lastFrame = performance.now();
+}
+
+// Keep keyboard focus inside the modal drawer while it is open.
+drawer?.addEventListener('keydown', (event) => {
+  if (event.key !== 'Tab' || !drawerOpen) return;
+  const focusables = drawer.querySelectorAll('button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Controls & boot
+// ---------------------------------------------------------------------------
+
+controls = createControls({
+  stage,
+  input: inputState,
+  actions: {
+    cheer: () => triggerCheer(),
+    ola: () => triggerOla(),
+    toggleSound: () => toggleSound(),
+    openLineups,
+    closeLineups,
+    rematch,
+    drawerOpen: () => drawerOpen,
+    fulltime: () => app.match.state === 'fulltime',
+  },
+});
+
+buildLineups();
+resize();
+showKickoffBanner();
+requestAnimationFrame(frame);
+
+// Debug / QA surface (used by the browser QA script; harmless in prod).
+window.__soccer = {
+  app,
+  crowd,
+  renderer,
+  controls,
+  input: controls.input,
+  triggerCheer,
+  triggerOla,
+  openLineups,
+  closeLineups,
+  toggleSound,
+  rematch,
+  getState() {
+    const m = app.match;
+    const u = getUserPlayer(m);
+    const owner = m.ball.owner;
+    return {
+      time: app.time,
+      drawerOpen,
+      soundOn: app.soundOn,
+      reducedMotion: app.reducedMotion,
+      crowd: { ...crowd.stats },
+      layers: crowd.layerOrder ? crowd.layerOrder.length : 0,
+      backdrop: Boolean(backdrop),
+      view: view ? { ...view } : null,
+      canvas: { width: canvas.width, height: canvas.height, dpr },
+      hint: hint ? hint.textContent : null,
+      banner: {
+        visible: Boolean(banner?.classList.contains('is-visible')),
+        kicker: bannerKicker?.textContent || '',
+        title: bannerTitle?.textContent || '',
+        detail: bannerDetail?.textContent || '',
+        rematchVisible: Boolean(btnRematch && !btnRematch.hidden),
+      },
+      toast: {
+        visible: Boolean(toastEl?.classList.contains('is-visible')),
+        text: toastEl?.textContent || '',
+      },
+      match: {
+        state: m.state,
+        clock: m.clock,
+        clockText: formatClock(m.clock),
+        half: m.half,
+        phase: phaseLabel(m),
+        score: { ...m.score },
+        kickoffTeam: m.kickoffTeam,
+        players: m.players.length,
+        owner: owner ? { id: owner.id, name: owner.name, team: owner.team, gk: owner.gk } : null,
+        user: u ? { id: u.id, name: u.name, number: u.number, x: u.x, y: u.y, stamina: u.stamina } : null,
+        userId: m.userId,
+        ball: { x: m.ball.x, y: m.ball.y, vx: m.ball.vx, vy: m.ball.vy, passTargetId: m.ball.passTargetId },
+        shotCharge: m.shotCharge,
+        stats: JSON.parse(JSON.stringify(m.stats)),
+        eventsPending: m.events.length,
+      },
+      input: { ...controls.input },
+    };
+  },
+};
