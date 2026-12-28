@@ -61,7 +61,7 @@ export const TEAMS = {
     },
     // Positions follow the 4-3-3 slot grid in FORMATION_SLOTS.
     squad: [
-      { number: 1, name: 'Luigi', position: 'GK' },
+      { number: 1, name: 'Lino Baerwart', position: 'GK' },
       { number: 2, name: 'Pau Pardo', position: 'RB' },
       { number: 3, name: 'Iker Solano', position: 'CB' },
       { number: 4, name: 'Mateu Grau', position: 'CB' },
@@ -93,7 +93,7 @@ export const TEAMS = {
     },
     // Positions follow the 4-2-3-1 slot grid in FORMATION_SLOTS.
     squad: [
-      { number: 1, name: 'Manuel Berg', position: 'GK' },
+      { number: 1, name: 'Luigi', position: 'GK' },
       { number: 2, name: 'Jonas Kessler', position: 'RB' },
       { number: 4, name: 'Lukas Brandt', position: 'CB' },
       { number: 5, name: 'Elias Hofer', position: 'CB' },

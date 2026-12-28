@@ -7,12 +7,16 @@ import {
   stepMatch,
   createEmptyInput,
   getUserPlayer,
+  getUser2Player,
+  setAwayManual,
   playerById,
   formatClock,
   phaseLabel,
   pickPassTarget,
+  getPassOptions,
   pickUserShotAim,
   shootBall,
+  tryDribble,
   tryTackle,
 } from '../src/match.js';
 
@@ -83,8 +87,8 @@ test('createMatch builds 11 v 11 with correct squads and formations', () => {
   assert.equal(away.length, 11);
   assert.equal(home.filter((p) => p.gk).length, 1);
   assert.equal(away.filter((p) => p.gk).length, 1);
-  assert.equal(home.find((p) => p.gk).name, 'Luigi');
-  assert.equal(away.find((p) => p.gk).name, 'Manuel Berg');
+  assert.equal(home.find((p) => p.gk).name, 'Lino Baerwart');
+  assert.equal(away.find((p) => p.gk).name, 'Luigi');
   assert.equal(home.find((p) => p.role === 'ST').name, 'Dario Montes');
   assert.equal(away.find((p) => p.role === 'ST').name, 'Niklas Strom');
   assert.deepEqual(m.score, { home: 0, away: 0 });
@@ -309,6 +313,218 @@ test('bug regression: default (no aim input) shots can beat the keeper', () => {
   assert.ok(outcomes.goal + outcomes.save >= 15, `most shots are on target (got ${JSON.stringify(outcomes)})`);
 });
 
+// Park everyone except the user far away and give the user the ball in open
+// space, so dribble tests measure only the user's movement.
+function setupDribbleRunner(m, u, x = 660, y = 488) {
+  let k = 0;
+  for (const p of m.players) {
+    p.tackleCooldown = 9;
+    p.captureCooldown = 0;
+    p.recover = 0;
+    p.lungeTimer = 0;
+    p.stun = 0;
+    if (p.team === 'away') {
+      p.x = 1020 + (k % 5) * 18;
+      p.y = 560 + (k % 6) * 16;
+      p.vx = 0;
+      p.vy = 0;
+      k++;
+    } else if (p.id !== u.id) {
+      p.x = 500 + p.idx * 7;
+      p.y = 300 + p.idx * 15;
+      p.vx = 0;
+      p.vy = 0;
+    }
+  }
+  u.x = x;
+  u.y = y;
+  u.vx = 0;
+  u.vy = 0;
+  u.facing = 0;
+  u.stamina = 100;
+  u.kickCooldown = 0;
+  u.recover = 0;
+  u.stun = 0;
+  u.lungeTimer = 0;
+  u.dribbleTimer = 0;
+  u.dribbleCooldown = 0;
+  m.ball.owner = u;
+  m.ball.x = x + 11.5;
+  m.ball.y = y;
+  m.ball.vx = 0;
+  m.ball.vy = 0;
+  m.ball.passTeam = null;
+  m.ball.passTargetId = null;
+  m.ball.passTimer = 0;
+  m.ball.shot = null;
+  m.userSwitchLock = 9;
+  m.teamShootCooldown.home = 0;
+  m.teamShootCooldown.away = 0;
+  m.events.length = 0;
+}
+
+test('pass options: reachable teammates are listed and blocked lanes flagged', () => {
+  const m = createMatch({ seed: 11 });
+  const input = createEmptyInput();
+  run(m, input, 1.4);
+  const user = getUserPlayer(m);
+  const mates = m.players.filter((p) => p.team === 'home' && !p.gk && p.id !== user.id);
+  const openMate = mates[0];
+  const blockedMate = mates[1];
+  const marker = m.players.find((p) => p.team === 'away' && !p.gk);
+
+  // Park everyone away from the two test lanes first.
+  let slot = 0;
+  for (const p of m.players) {
+    p.vx = 0;
+    p.vy = 0;
+    p.stun = 0;
+    p.recover = 0;
+    p.lungeTimer = 0;
+    p.captureCooldown = 0;
+    p.tackleCooldown = 9;
+    if (p.id === user.id || p.id === openMate.id || p.id === blockedMate.id || p.id === marker.id) continue;
+    if (p.team === 'away' && p.gk) {
+      p.x = 1122;
+      p.y = 488;
+    } else {
+      p.x = 1040 + (slot % 4) * 14;
+      p.y = 620 + (slot % 5) * 12;
+    }
+    slot++;
+  }
+  user.x = 560;
+  user.y = 500;
+  user.vx = 0;
+  user.vy = 0;
+  user.facing = 0;
+  m.ball.owner = user;
+  m.ball.x = 571;
+  m.ball.y = 500;
+  m.ball.vx = 0;
+  m.ball.vy = 0;
+  m.ball.passTeam = null;
+  m.ball.passTargetId = null;
+  m.ball.passTimer = 0;
+  m.ball.shot = null;
+  m.teamShootCooldown.home = 0;
+  m.teamShootCooldown.away = 0;
+  m.userSwitchLock = 9;
+
+  openMate.x = 680;
+  openMate.y = 500; // 120 px straight ahead, lane clear
+  blockedMate.x = 680;
+  blockedMate.y = 388; // diagonal lane, marker sits on it
+  marker.x = 620;
+  marker.y = 444;
+
+  const res = getPassOptions(m, user, {});
+  const open = res.options.find((o) => o.player.id === openMate.id);
+  const blocked = res.options.find((o) => o.player.id === blockedMate.id);
+  assert.ok(open, 'open teammate is listed');
+  assert.equal(open.reachable, true);
+  assert.equal(open.blocked, 0);
+  assert.ok(blocked, 'blocked teammate is listed in range');
+  assert.equal(blocked.reachable, false);
+  assert.ok(blocked.blocked >= 1, 'opponent blocks the lane');
+  assert.equal(res.best.id, openMate.id, 'open teammate is the best option');
+  assert.equal(pickPassTarget(m, user, {}).id, openMate.id);
+
+  // Per-step hints used by the renderers.
+  stepMatch(m, DT, input);
+  assert.ok(m.passHints, 'hints exist while the user owns the ball');
+  assert.equal(m.passHints.bestId, openMate.id);
+  assert.ok(m.passHints.options.some((o) => o.id === openMate.id && o.reachable === true));
+  assert.ok(!m.passHints.options.some((o) => o.id === blockedMate.id && o.reachable === true));
+
+  // No hints once the ball is with an opponent.
+  m.ball.owner = marker;
+  stepMatch(m, DT, input);
+  assert.equal(m.passHints, null);
+});
+
+test('dribble burst: boosts speed, knocks the ball ahead and has a cooldown', () => {
+  const m = createMatch({ seed: 12 });
+  const input = createEmptyInput();
+  run(m, input, 1.4);
+  const u = getUserPlayer(m);
+
+  // Baseline run (no dribble) for 0.30 s.
+  setupDribbleRunner(m, u);
+  input.moveX = 1;
+  run(m, input, 0.15);
+  const baseOffset = m.ball.x - u.x;
+  run(m, input, 0.15);
+  const baseDx = u.x - 660;
+  input.moveX = 0;
+
+  // Dribble burst for 0.30 s.
+  setupDribbleRunner(m, u);
+  assert.equal(tryDribble(m, u, { moveX: 1, moveY: 0 }), true, 'dribble starts with the ball');
+  assert.ok(u.dribbleTimer > 0.3, 'dribble timer set');
+  assert.ok(u.dribbleCooldown > 0.8, 'cooldown set');
+  assert.ok(u.stamina <= 96.1, 'stamina cost applied');
+  assert.equal(tryDribble(m, u, { moveX: 1, moveY: 0 }), false, 'cannot re-trigger during cooldown');
+  input.moveX = 1;
+  run(m, input, 0.15);
+  const dribbleOffset = m.ball.x - u.x;
+  run(m, input, 0.15);
+  const dribbleDx = u.x - 660;
+  input.moveX = 0;
+
+  assert.ok(dribbleDx > baseDx * 1.12, `dribble burst is faster (${dribbleDx.toFixed(1)} vs ${baseDx.toFixed(1)})`);
+  assert.ok(dribbleOffset > baseOffset + 2.5, `ball is knocked further ahead (${dribbleOffset.toFixed(1)} vs ${baseOffset.toFixed(1)})`);
+
+  // Cooldown expires.
+  run(m, input, 1.1);
+  assert.equal(u.dribbleTimer, 0);
+  assert.equal(u.dribbleCooldown, 0, 'cooldown expires after ~1 s');
+  if (m.ball.owner !== u) {
+    m.ball.owner = u;
+    u.x = 660;
+    u.y = 488;
+    u.vx = 0;
+    u.vy = 0;
+    m.ball.x = 671;
+    m.ball.y = 488;
+  }
+  assert.equal(tryDribble(m, u, {}), true, 'dribble is available again');
+  // Without the ball the dribble does nothing.
+  m.ball.owner = null;
+  u.dribbleCooldown = 0;
+  assert.equal(tryDribble(m, u, {}), false, 'no dribble without possession');
+});
+
+test('dribble burst makes the carrier harder to tackle', () => {
+  function attempt(dribbling) {
+    const m = createMatch({ seed: 13 });
+    const input = createEmptyInput();
+    run(m, input, 1.4);
+    const u = getUserPlayer(m);
+    const tackler = m.players.find((p) => p.team === 'away' && !p.gk);
+    setupDribbleRunner(m, u, 700, 488);
+    tackler.x = u.x + 11;
+    tackler.y = u.y;
+    tackler.vx = 0;
+    tackler.vy = 0;
+    tackler.tackleCooldown = 0;
+    tackler.recover = 0;
+    tackler.stun = 0;
+    u.dribbleTimer = dribbling ? 0.3 : 0;
+    m.rng = () => 0.4; // AI lunge succeeds on 0.4 normally; only 0.25 with dribble active
+    tryTackle(m, tackler, -1, 0, false);
+    stepMatch(m, DT, input);
+    return { m, u, tackler };
+  }
+  const shielded = attempt(true);
+  assert.equal(shielded.m.ball.owner, shielded.u, 'dribbler keeps the ball');
+  assert.equal(shielded.m.stats.tackles.away, 0, 'tackle failed against the dribble');
+
+  const exposed = attempt(false);
+  assert.notEqual(exposed.m.ball.owner, exposed.u, 'without dribble the same roll wins the ball');
+  assert.equal(exposed.m.stats.tackles.away, 1, 'tackle counted');
+});
+
 test('goalkeeper: a straight central shot is saved and recorded', () => {
   const { m, input, striker } = shotScenario({ fromX: 1000, fromY: 488, seed: 42 });
   // Default user shots now aim for a corner, so aim this one explicitly at
@@ -319,7 +535,7 @@ test('goalkeeper: a straight central shot is saved and recorded', () => {
   const events = drain(m);
   const save = events.find((e) => e.type === 'save');
   assert.ok(save, 'save event fired');
-  assert.equal(save.keeper, 'Manuel Berg');
+  assert.equal(save.keeper, 'Luigi');
   assert.equal(m.stats.saves.away, 1);
   assert.equal(m.score.home, 0);
   assert.ok(m.stats.shots.home >= 1);
@@ -368,6 +584,165 @@ test('switch player: Q cycles control when defending', () => {
   const second = getUserPlayer(m);
   assert.notEqual(second.id, first.id, 'control switched to another outfield player');
   assert.equal(second.gk, false);
+});
+
+test('two-player mode: P2 controls Bavaria Munich with its own inputs', () => {
+  const m = createMatch({ seed: 21, awayManual: true });
+  const input = createEmptyInput();
+  const input2 = createEmptyInput();
+  const run2 = (seconds) => {
+    const steps = Math.round(seconds / DT);
+    for (let i = 0; i < steps; i++) stepMatch(m, DT, input, input2);
+  };
+  run2(1.4); // kickoff done
+  assert.equal(m.awayManual, true);
+  assert.ok(getUser2Player(m), 'P2 has a controlled away player');
+  assert.equal(getUser2Player(m).team, 'away');
+
+  // Park everyone, give the away striker (P2) the ball in open space.
+  function parkP2(x = 820, y = 488) {
+    const p2 = m.players.find((p) => p.team === 'away' && p.role === 'ST');
+    m.userId2 = p2.id;
+    let k = 0;
+    for (const p of m.players) {
+      p.tackleCooldown = 9;
+      p.captureCooldown = 0;
+      p.recover = 0;
+      p.lungeTimer = 0;
+      p.stun = 0;
+      p.dribbleTimer = 0;
+      p.dribbleCooldown = 0;
+      p.vx = 0;
+      p.vy = 0;
+      if (p.team === 'home') {
+        if (p.gk) {
+          p.x = 470;
+          p.y = 488;
+        } else {
+          p.x = 1060 + (k % 5) * 10;
+          p.y = 600 + (k % 5) * 18;
+        }
+      } else if (p.id !== p2.id) {
+        p.x = 1040 + (k % 4) * 14;
+        p.y = 670 + (k % 4) * 14;
+      }
+      k++;
+    }
+    p2.x = x;
+    p2.y = y;
+    p2.vx = 0;
+    p2.vy = 0;
+    p2.facing = Math.PI;
+    p2.kickCooldown = 0;
+    p2.tackleCooldown = 9;
+    p2.stamina = 100;
+    m.state = 'play';
+    m.restart = null;
+    m.events.length = 0;
+    m.ball.owner = p2;
+    m.ball.x = x - 11.5;
+    m.ball.y = y;
+    m.ball.vx = 0;
+    m.ball.vy = 0;
+    m.ball.passTeam = null;
+    m.ball.passTargetId = null;
+    m.ball.passTimer = 0;
+    m.ball.shot = null;
+    m.userSwitchLock = 0;
+    m.userSwitchLock2 = 0;
+    m.shotCharge = 0;
+    m.shotHeldPrev = false;
+    m.shotCharge2 = 0;
+    m.shotHeldPrev2 = false;
+    m.teamShootCooldown.home = 0;
+    m.teamShootCooldown.away = 0;
+    input.moveX = 0;
+    input.moveY = 0;
+    input.shootHeld = false;
+    input2.moveX = 0;
+    input2.moveY = 0;
+    input2.shootHeld = false;
+    return p2;
+  }
+
+  // 1. P2 pass with reachable target: U-equivalent (input2.passPressed) hands
+  //    control to the away receiver and fills passHints2, not passHints.
+  let p2 = parkP2(820, 488);
+  const mate = m.players.find((p) => p.team === 'away' && !p.gk && p.id !== p2.id);
+  mate.x = 700;
+  mate.y = 488;
+  mate.vx = 0;
+  mate.vy = 0;
+  stepMatch(m, DT, input, input2);
+  assert.ok(m.passHints2, 'P2 gets pass hints');
+  assert.equal(m.passHints2.bestId, mate.id, 'open away teammate is P2 best pass');
+  assert.equal(m.passHints, null, 'P1 has no hints while P2 owns the ball');
+  input2.passPressed = true;
+  stepMatch(m, DT, input, input2);
+  assert.equal(m.stats.passes.away, 1, 'P2 pass counted');
+  assert.equal(m.ball.passTargetId, mate.id);
+  assert.equal(m.userId2, mate.id, 'control hands off to the P2 receiver');
+  assert.equal(m.ball.owner, null);
+
+  // 2. P2 movement: IJKL -> input2.moveX = -1 moves the away player left.
+  p2 = parkP2(820, 488);
+  input2.moveX = -1;
+  run2(0.3);
+  assert.ok(p2.x < 820 - 25, `P2 moves left (${p2.x.toFixed(1)})`);
+  assert.ok(Math.abs(p2.y - 488) < 1, 'P2 did not drift vertically');
+  input2.moveX = 0;
+
+  // 3. P2 dribble burst: faster than the same run without dribble.
+  p2 = parkP2(820, 488);
+  input2.moveX = -1;
+  run2(0.3);
+  const baseDx = 820 - p2.x;
+  p2 = parkP2(820, 488);
+  input2.moveX = -1;
+  input2.dribblePressed = true;
+  stepMatch(m, DT, input, input2);
+  assert.ok(p2.dribbleTimer > 0.3, 'P2 dribble burst active');
+  assert.ok(m.shotCharge2 === 0 && m.shotCharge === 0);
+  run2(0.28);
+  const dribbleDx = 820 - p2.x;
+  assert.ok(dribbleDx > baseDx * 1.12, `P2 dribble is faster (${dribbleDx.toFixed(1)} vs ${baseDx.toFixed(1)})`);
+  input2.moveX = 0;
+
+  // 4. P2 charged shot (Enter equivalent = input2.shootHeld).
+  p2 = parkP2(640, 488);
+  run2(0.3); // let the home keeper settle
+  input2.shootHeld = true;
+  run2(0.4);
+  assert.ok(m.shotCharge2 > 0.4, 'P2 shot charge builds');
+  input2.shootHeld = false;
+  stepMatch(m, DT, input, input2);
+  assert.equal(m.stats.shots.away, 1, 'P2 shot counted');
+  assert.equal(m.ball.owner, null, 'ball left P2 foot');
+  assert.ok(m.ball.vx < -100, 'P2 shot travels toward the left goal');
+
+  // 5. P2 manual switch (N equivalent) when defending.
+  p2 = parkP2(820, 488);
+  const homeGk = m.players.find((p) => p.team === 'home' && p.gk);
+  m.ball.owner = homeGk;
+  m.ball.x = homeGk.x + 8;
+  m.ball.y = homeGk.y;
+  homeGk.gkHold = 5;
+  const before = m.userId2;
+  input2.switchPressed = true;
+  stepMatch(m, DT, input, input2);
+  assert.notEqual(m.userId2, before, 'P2 manual switch changes the controlled away player');
+  assert.ok(m.userSwitchLock2 > 1, 'P2 switch lock set');
+
+  // 6. Turning 2-player mode off returns Bavaria Munich to AI.
+  setAwayManual(m, false);
+  assert.equal(m.awayManual, false);
+  assert.equal(m.userId2, null);
+  assert.equal(getUser2Player(m), null);
+  input2.moveX = 1;
+  stepMatch(m, DT, input, input2);
+  assert.equal(m.userId2, null, 'P2 input ignored in one-team-auto mode');
+  assert.equal(m.passHints2, null);
+  assertFinite(m);
 });
 
 test('full match AI vs AI reaches 90:00 with a coherent scoreline', () => {

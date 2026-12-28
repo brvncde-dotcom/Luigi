@@ -1,13 +1,30 @@
-// Input handling: keyboard (WASD / arrows, Shift, J, Space, Q, C, O, V, P,
-// L, M, Esc, Enter), desktop dock buttons, pace buttons and touch controls
-// (virtual joystick + hold-to-shoot buttons).
+// Input handling.
+// Player 1 (Baercelona): arrows move, Left Shift sprint, P pass, D dribble,
+//   Space shoot/tackle, Q switch.
+// Player 2 (Bavaria Munich, only in "2 Players" mode): I/J/K/L move, Right
+//   Shift sprint, U pass, H dribble, Enter shoot/tackle, N switch.
+// Shared: C cheer, O La Ola, V 2D/3D, T pace, B toggle 1P/2P, G line-ups,
+//   M sound, Esc close, Enter rematch at full-time.
+// Also wires the desktop dock, pace/mode buttons and touch controls.
 //
 // All DOM event wiring lives here; `main.js` supplies the action callbacks.
 
-export function createControls({ stage, input, actions }) {
+import { createGamepadReader } from './gamepad.js';
+
+export function createControls({ stage, input, input2, actions }) {
   const $ = (id) => document.getElementById(id);
 
+  // Gamepads (Switch Pro / DualSense / DualShock / Xbox): first pad -> P1,
+  // in 2 Players mode a second pad -> P2. Legend row appears while connected.
+  const gamepads = createGamepadReader({
+    onChange: (count) => {
+      stage.classList.toggle('has-gamepad', count > 0);
+      if (typeof actions.gamepadsChanged === 'function') actions.gamepadsChanged(count);
+    },
+  });
+
   const btnPass = $('btn-pass');
+  const btnDribble = $('btn-dribble');
   const btnShoot = $('btn-shoot');
   const btnCheer = $('btn-cheer');
   const btnOla = $('btn-ola');
@@ -20,12 +37,14 @@ export function createControls({ stage, input, actions }) {
 
   const btnTouchShoot = $('btn-touch-shoot');
   const btnTouchPass = $('btn-touch-pass');
+  const btnTouchDribble = $('btn-touch-dribble');
   const btnTouchSprint = $('btn-touch-sprint');
   const btnTouchCheer = $('btn-touch-cheer');
   const btnTouchOla = $('btn-touch-ola');
   const joystick = $('joystick');
   const knob = $('joystick-knob');
   const paceButtons = [...document.querySelectorAll('button[data-pace]')];
+  const modeButtons = [...document.querySelectorAll('button[data-mode]')];
 
   const keys = new Set();
   let joyX = 0;
@@ -50,23 +69,77 @@ export function createControls({ stage, input, actions }) {
   }
 
   // ---- Input aggregation ---------------------------------------------------
-  function update() {
-    const left = keys.has('KeyA') || keys.has('ArrowLeft');
-    const right = keys.has('KeyD') || keys.has('ArrowRight');
-    const up = keys.has('KeyW') || keys.has('ArrowUp');
-    const down = keys.has('KeyS') || keys.has('ArrowDown');
+  function clampVec(x, y) {
+    const m = Math.hypot(x, y);
+    if (m > 1) return [x / m, y / m];
+    return [x, y];
+  }
 
-    let mx = (right ? 1 : 0) - (left ? 1 : 0) + joyX;
-    let my = (down ? 1 : 0) - (up ? 1 : 0) + joyY;
-    const m = Math.hypot(mx, my);
-    if (m > 1) {
-      mx /= m;
-      my /= m;
-    }
+  // Called once per frame (and on input events) so gamepads and the LAN pad
+  // are polled continuously. Keyboard one-shot flags are only ever set here
+  // (never cleared) — the engine clears them when it consumes the step.
+  function update() {
+    const manual = actions.manualMode();
+    const pads = gamepads.poll();
+    const pad1 = pads.length > 0 ? gamepads.consume(pads[0].index) : null;
+    const pad2 = manual && pads.length > 1 ? gamepads.consume(pads[1].index) : null;
+    const lan = typeof actions.readLanPad === 'function' ? actions.readLanPad() : null;
+
+    // Player 1 — arrow keys, touch joystick, gamepad 1.
+    const left = keys.has('ArrowLeft');
+    const right = keys.has('ArrowRight');
+    const up = keys.has('ArrowUp');
+    const down = keys.has('ArrowDown');
+
+    let mx = (right ? 1 : 0) - (left ? 1 : 0) + joyX + (pad1 ? pad1.moveX : 0);
+    let my = (down ? 1 : 0) - (up ? 1 : 0) + joyY + (pad1 ? pad1.moveY : 0);
+    [mx, my] = clampVec(mx, my);
     input.moveX = mx;
     input.moveY = my;
-    input.sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') || btnSprintHeld || touchSprint;
-    input.shootHeld = keys.has('Space') || keys.has('KeyK') || btnShootHeld || touchShootHeld;
+    input.sprint = keys.has('ShiftLeft')
+      || (!manual && keys.has('ShiftRight'))
+      || btnSprintHeld
+      || touchSprint
+      || Boolean(pad1 && pad1.sprint);
+    input.shootHeld = keys.has('Space') || btnShootHeld || touchShootHeld
+      || Boolean(pad1 && pad1.shootHeld);
+    if (pad1) {
+      if (pad1.passPressed) input.passPressed = true;
+      if (pad1.dribblePressed) input.dribblePressed = true;
+      if (pad1.switchPressed) input.switchPressed = true;
+    }
+
+    // Player 2 — IJKL + Right Shift + Enter (keyboard), gamepad 2, LAN pad.
+    if (manual) {
+      let mx2 = (keys.has('KeyL') ? 1 : 0) - (keys.has('KeyJ') ? 1 : 0)
+        + (pad2 ? pad2.moveX : 0) + (lan ? lan.moveX : 0);
+      let my2 = (keys.has('KeyK') ? 1 : 0) - (keys.has('KeyI') ? 1 : 0)
+        + (pad2 ? pad2.moveY : 0) + (lan ? lan.moveY : 0);
+      [mx2, my2] = clampVec(mx2, my2);
+      input2.moveX = mx2;
+      input2.moveY = my2;
+      input2.sprint = keys.has('ShiftRight')
+        || Boolean(pad2 && pad2.sprint)
+        || Boolean(lan && lan.sprint);
+      input2.shootHeld = keys.has('Enter')
+        || Boolean(pad2 && pad2.shootHeld)
+        || Boolean(lan && lan.shootHeld);
+      if (pad2) {
+        if (pad2.passPressed) input2.passPressed = true;
+        if (pad2.dribblePressed) input2.dribblePressed = true;
+        if (pad2.switchPressed) input2.switchPressed = true;
+      }
+      if (lan) {
+        if (lan.passPressed) input2.passPressed = true;
+        if (lan.dribblePressed) input2.dribblePressed = true;
+        if (lan.switchPressed) input2.switchPressed = true;
+      }
+    } else {
+      input2.moveX = 0;
+      input2.moveY = 0;
+      input2.sprint = false;
+      input2.shootHeld = false;
+    }
   }
 
   function clear() {
@@ -79,7 +152,7 @@ export function createControls({ stage, input, actions }) {
     btnSprintHeld = false;
     touchShootHeld = false;
     touchSprint = false;
-    for (const el of [btnShoot, btnTouchShoot, btnTouchSprint, btnTouchPass, btnPass]) {
+    for (const el of [btnShoot, btnTouchShoot, btnTouchSprint, btnTouchPass, btnTouchDribble, btnPass, btnDribble]) {
       el?.classList.remove('is-held');
     }
     input.moveX = 0;
@@ -88,11 +161,18 @@ export function createControls({ stage, input, actions }) {
     input.shootHeld = false;
     input.passPressed = false;
     input.switchPressed = false;
+    input.dribblePressed = false;
+    input2.moveX = 0;
+    input2.moveY = 0;
+    input2.sprint = false;
+    input2.shootHeld = false;
+    input2.passPressed = false;
+    input2.switchPressed = false;
+    input2.dribblePressed = false;
   }
 
   // ---- Keyboard ------------------------------------------------------------
   const MOVE_CODES = new Set([
-    'KeyW', 'KeyA', 'KeyS', 'KeyD',
     'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
     'ShiftLeft', 'ShiftRight',
   ]);
@@ -110,7 +190,7 @@ export function createControls({ stage, input, actions }) {
 
     // Line-up drawer is modal: only close shortcuts are handled here.
     if (actions.drawerOpen()) {
-      if (key === 'Escape' || code === 'KeyL' || key === 'l' || key === 'L') {
+      if (key === 'Escape' || code === 'KeyG' || key === 'g' || key === 'G') {
         event.preventDefault();
         actions.closeLineups();
       }
@@ -127,12 +207,29 @@ export function createControls({ stage, input, actions }) {
       return;
     }
 
-    if (key === 'Enter') {
+    if (code === 'Enter' || code === 'NumpadEnter') {
       if (onControl) return;
       if (actions.fulltime()) {
         event.preventDefault();
         if (!event.repeat) actions.rematch();
+        return;
       }
+      // Player 2 shoot / tackle (hold to charge, release to fire).
+      if (actions.manualMode()) {
+        event.preventDefault();
+        if (!event.repeat) {
+          keys.add('Enter');
+          update();
+        }
+      }
+      return;
+    }
+
+    // Player 2 movement (IJKL) — only in 2 Players (both manual) mode.
+    if (actions.manualMode() && (code === 'KeyI' || code === 'KeyJ' || code === 'KeyK' || code === 'KeyL')) {
+      event.preventDefault();
+      keys.add(code);
+      update();
       return;
     }
 
@@ -145,11 +242,33 @@ export function createControls({ stage, input, actions }) {
 
     if (event.repeat) return;
 
+    // Player 2 one-shot actions (U pass, H dribble, N switch).
+    if (actions.manualMode()) {
+      if (code === 'KeyU') {
+        event.preventDefault();
+        input2.passPressed = true;
+        return;
+      }
+      if (code === 'KeyH') {
+        event.preventDefault();
+        input2.dribblePressed = true;
+        return;
+      }
+      if (code === 'KeyN') {
+        event.preventDefault();
+        input2.switchPressed = true;
+        return;
+      }
+    }
+
     switch (code) {
-      case 'KeyJ':
-      case 'KeyX':
+      case 'KeyP':
         event.preventDefault();
         input.passPressed = true;
+        break;
+      case 'KeyD':
+        event.preventDefault();
+        input.dribblePressed = true;
         break;
       case 'KeyQ':
         event.preventDefault();
@@ -163,7 +282,7 @@ export function createControls({ stage, input, actions }) {
         event.preventDefault();
         actions.ola();
         break;
-      case 'KeyL':
+      case 'KeyG':
         event.preventDefault();
         actions.openLineups();
         break;
@@ -175,22 +294,22 @@ export function createControls({ stage, input, actions }) {
         event.preventDefault();
         actions.toggleView3d();
         break;
-      case 'KeyP':
+      case 'KeyT':
         event.preventDefault();
         actions.cyclePace();
         break;
+      case 'KeyB':
+        event.preventDefault();
+        actions.toggleManualMode();
+        break;
       default:
-        // Some browsers report KeyK for shoot; treat it as an alternate.
-        if (code === 'KeyK') {
-          event.preventDefault();
-          keys.add('KeyK');
-          update();
-        }
+        break;
     }
   });
 
   window.addEventListener('keyup', (event) => {
-    if (keys.delete(event.code)) update();
+    const code = event.code === 'NumpadEnter' ? 'Enter' : event.code;
+    if (keys.delete(code)) update();
   });
 
   // ---- Hold buttons (Shoot / Sprint) --------------------------------------
@@ -277,8 +396,13 @@ export function createControls({ stage, input, actions }) {
   const passPress = () => {
     input.passPressed = true;
   };
+  const dribblePress = () => {
+    input.dribblePressed = true;
+  };
   bindTapButton(btnPass, passPress);
   bindTapButton(btnTouchPass, passPress);
+  bindTapButton(btnDribble, dribblePress);
+  bindTapButton(btnTouchDribble, dribblePress);
 
   function bindClick(el, handler, options = {}) {
     if (!el) return;
@@ -297,6 +421,9 @@ export function createControls({ stage, input, actions }) {
   bindClick(btnView3d, () => actions.toggleView3d(), { blurOnPointer: true });
   for (const btn of paceButtons) {
     bindClick(btn, () => actions.setPace(btn.dataset.pace), { blurOnPointer: true });
+  }
+  for (const btn of modeButtons) {
+    bindClick(btn, () => actions.setMode(btn.dataset.mode), { blurOnPointer: true });
   }
   bindClick(btnCloseLineups, () => actions.closeLineups());
   bindClick(scrim, () => actions.closeLineups());
@@ -367,5 +494,5 @@ export function createControls({ stage, input, actions }) {
     if (document.hidden) clear();
   });
 
-  return { input, update, clear };
+  return { input, input2, update, clear };
 }

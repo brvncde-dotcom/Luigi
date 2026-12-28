@@ -98,6 +98,28 @@ export function getUserPlayer(match) {
   return match.autoPilot ? null : playerById(match, match.userId);
 }
 
+// Second human controller (Player 2, Bavaria Munich) — only active in the
+// "2 Players" / both-teams-manual mode.
+export function getUser2Player(match) {
+  return match.awayManual ? playerById(match, match.userId2) : null;
+}
+
+function controlKeys(team) {
+  return team === 'home'
+    ? { id: 'userId', lock: 'userSwitchLock', charge: 'shotCharge', held: 'shotHeldPrev', hints: 'passHints' }
+    : { id: 'userId2', lock: 'userSwitchLock2', charge: 'shotCharge2', held: 'shotHeldPrev2', hints: 'passHints2' };
+}
+
+function isHumanTeam(match, team) {
+  if (team === 'home') return !match.autoPilot;
+  return Boolean(match.awayManual);
+}
+
+function isHumanControlledPlayer(match, p) {
+  return (match.userId === p.id && !match.autoPilot)
+    || (match.awayManual && match.userId2 === p.id);
+}
+
 export function createEmptyInput() {
   return {
     moveX: 0,
@@ -106,6 +128,7 @@ export function createEmptyInput() {
     shootHeld: false,
     passPressed: false,
     switchPressed: false,
+    dribblePressed: false,
   };
 }
 
@@ -136,6 +159,8 @@ export function createMatch(options = {}) {
     seed,
     rng,
     autoPilot: Boolean(options.autoPilot),
+    // When true, away (Bavaria Munich) is controlled by Player 2 instead of AI.
+    awayManual: Boolean(options.awayManual),
     userTeam: 'home',
     time: 0,
     clock: 0,
@@ -166,8 +191,18 @@ export function createMatch(options = {}) {
     userSwitchLock: 0,
     shotCharge: 0,
     shotHeldPrev: false,
+    // Player 2 (away / Bavaria Munich) state, used only while awayManual.
+    userId2: null,
+    userSwitchLock2: 0,
+    shotCharge2: 0,
+    shotHeldPrev2: false,
     teamShootCooldown: { home: 0, away: 0 },
     restart: null,
+    // Filled each play step while a human player owns the ball: which
+    // teammates can receive a pass (reachable = no opponent blocking the lane)
+    // and the best target for the current movement direction.
+    passHints: null,
+    passHints2: null,
     stats: {
       shots: { home: 0, away: 0 },
       passes: { home: 0, away: 0 },
@@ -210,6 +245,10 @@ export function createMatch(options = {}) {
         lungeDirY: 0,
         lungeResolved: false,
         lungeIsUser: false,
+        dribbleTimer: 0,
+        dribbleCooldown: 0,
+        dribbleDirX: 0,
+        dribbleDirY: 0,
         gkHold: 0,
         runPhase: rng() * TAU,
         skin: SKIN[(index + (teamId === 'away' ? 3 : 0)) % SKIN.length],
@@ -297,9 +336,14 @@ export function passBall(match, p, target, options = {}) {
   p.captureCooldown = 0.25;
   match.stats.passes[p.team] += 1;
 
-  if (!match.autoPilot && p.team === match.userTeam && !target.gk) {
-    match.userId = target.id;
-    match.shotCharge = 0;
+  // If a human-controlled team passes (including its AI goalkeeper), hand
+  // control to the receiver. Works for Player 1 (home) and Player 2 (away).
+  if (isHumanTeam(match, p.team) && !target.gk) {
+    const k = controlKeys(p.team);
+    if (match[k.id] !== target.id) {
+      match[k.id] = target.id;
+      match[k.charge] = 0;
+    }
   }
 }
 
@@ -354,6 +398,32 @@ export function tryTackle(match, p, dirX, dirY, isUser = false) {
   return true;
 }
 
+// Dribble burst: a short close-control dash with the ball. The carrier gets a
+// speed boost, knocks the ball further ahead and is roughly twice as hard to
+// tackle for the duration. Direction = current movement input, or facing when
+// no direction is held. Returns true if the burst started.
+export function tryDribble(match, p, input = {}) {
+  const ball = match.ball;
+  if (!p || ball.owner !== p) return false;
+  if (p.stun > 0 || p.recover > 0 || p.lungeTimer > 0) return false;
+  if (p.dribbleCooldown > 0) return false;
+
+  let dx = input.moveX || 0;
+  let dy = input.moveY || 0;
+  let m = Math.hypot(dx, dy);
+  if (m < 0.2) {
+    dx = Math.cos(p.facing);
+    dy = Math.sin(p.facing);
+    m = Math.hypot(dx, dy) || 1;
+  }
+  p.dribbleDirX = dx / m;
+  p.dribbleDirY = dy / m;
+  p.dribbleTimer = 0.34;
+  p.dribbleCooldown = 0.95;
+  p.stamina = Math.max(0, p.stamina - 4);
+  return true;
+}
+
 function resolveLunge(match, p, dt) {
   const dur = 0.25;
   const speed = 242;
@@ -370,7 +440,8 @@ function resolveLunge(match, p, dt) {
     const dOwner = dist(p.x, p.y, owner.x, owner.y);
     if (dOwner < MATCH.tackleR || dBall < 15) {
       p.lungeResolved = true;
-      const chance = p.lungeIsUser ? 0.68 : 0.5;
+      let chance = p.lungeIsUser ? 0.68 : 0.5;
+      if (owner.dribbleTimer > 0) chance *= 0.5; // dribble burst shields the ball
       if (match.rng() < chance) {
         owner.stun = 0.34;
         ball.owner = null;
@@ -403,15 +474,16 @@ function resolveLunge(match, p, dt) {
 // Pass target selection
 // ---------------------------------------------------------------------------
 
-export function pickPassTarget(match, from, options = {}) {
+// All teammates currently in passing range, scored and sorted (best first).
+// `reachable` means no opponent is standing in the passing lane.
+export function getPassOptions(match, from, options = {}) {
   const dir = options.dir;
   const dirLen = dir ? Math.hypot(dir.x, dir.y) : 0;
-  const useDir = dir && dirLen > 0.2;
+  const useDir = Boolean(dir) && dirLen > 0.2;
   const aDir = attackDir(from.team);
   const goalX = goalXFor(from.team);
   const maxDist = options.maxDist ?? 325;
-  let best = null;
-  let bestScore = -Infinity;
+  const list = [];
 
   for (const q of match.players) {
     if (q.team !== from.team || q.id === from.id || q.gk) continue;
@@ -441,25 +513,35 @@ export function pickPassTarget(match, from, options = {}) {
     if (Math.abs(q.x - ownBoxX) < 120 && Math.abs(q.y - CY) < 125) score -= 55;
     if (options.forAI && forward < -20) score -= 25;
 
-    if (score > bestScore) {
-      bestScore = score;
-      best = q;
-    }
+    list.push({
+      player: q,
+      score,
+      dist: d,
+      blocked,
+      oppNear: oppNearQ,
+      reachable: blocked === 0,
+    });
   }
 
-  if (!best) {
-    // Fallback: nearest outfield teammate.
-    let nd = Infinity;
-    for (const q of outfieldPlayers(match, from.team)) {
-      if (q.id === from.id) continue;
-      const d = dist(from.x, from.y, q.x, q.y);
-      if (d < nd) {
-        nd = d;
-        best = q;
-      }
+  list.sort((a, b) => b.score - a.score);
+  return { best: list.length ? list[0].player : null, options: list };
+}
+
+export function pickPassTarget(match, from, options = {}) {
+  const { best } = getPassOptions(match, from, options);
+  if (best) return best;
+  // Fallback: nearest outfield teammate (e.g. everyone too close / too far).
+  let nearest = null;
+  let nd = Infinity;
+  for (const q of outfieldPlayers(match, from.team)) {
+    if (q.id === from.id) continue;
+    const d = dist(from.x, from.y, q.x, q.y);
+    if (d < nd) {
+      nd = d;
+      nearest = q;
     }
   }
-  return best;
+  return nearest;
 }
 
 // ---------------------------------------------------------------------------
@@ -480,6 +562,8 @@ function resetPlayerForSetPiece(p, x, y, facing) {
   p.tackleCooldown = 0;
   p.gkHold = 0;
   p.aiPassTimer = 0.2;
+  p.dribbleTimer = 0;
+  p.dribbleCooldown = 0;
 }
 
 export function startKickoff(match, kickoffTeam, options = {}) {
@@ -490,6 +574,8 @@ export function startKickoff(match, kickoffTeam, options = {}) {
   match.restart = null;
   match.shotCharge = 0;
   match.shotHeldPrev = false;
+  match.shotCharge2 = 0;
+  match.shotHeldPrev2 = false;
   match.teamShootCooldown.home = 0;
   match.teamShootCooldown.away = 0;
 
@@ -566,6 +652,8 @@ function awardRestart(match, type, team, spot, takerTarget, takerFacing, gkOnly 
   ball.lastTouchPlayer = null;
   match.shotCharge = 0;
   match.shotHeldPrev = false;
+  match.shotCharge2 = 0;
+  match.shotHeldPrev2 = false;
   match.events.push({ type: 'restart', restartType: type, team });
   updateUserControl(match, true);
 }
@@ -655,6 +743,8 @@ function awardGoal(match, scoringTeam, crossedRight) {
   match.stateTimer = MATCH.goalPause;
   match.shotCharge = 0;
   match.shotHeldPrev = false;
+  match.shotCharge2 = 0;
+  match.shotHeldPrev2 = false;
 
   ball.owner = null;
   ball.passTeam = null;
@@ -702,14 +792,9 @@ function updateRestart(match, dt) {
       continue;
     }
     const t = formationTarget(match, p, r.team);
-    const tx = p.id === match.userId && !match.autoPilot ? p.x : t.x;
-    const ty = p.id === match.userId && !match.autoPilot ? p.y : t.y;
-    if (p.id !== match.userId || match.autoPilot) {
-      steerToward(match, p, tx, ty, 0.8, dt);
-    } else {
-      // User's player drifts back to shape during the short restart.
-      steerToward(match, p, t.x, t.y, 0.55, dt);
-    }
+    // Human-controlled players drift back into shape during the short restart.
+    const controlled = isHumanControlledPlayer(match, p);
+    steerToward(match, p, t.x, t.y, controlled ? 0.55 : 0.8, dt);
   }
   // Keep the ball on the spot.
   ball.x = r.x;
@@ -852,19 +937,20 @@ function sortedOutfieldByBall(match, team) {
   );
 }
 
-export function updateUserControl(match, force = false) {
-  if (match.autoPilot) {
-    match.userId = -1;
+function updateTeamControl(match, team, force = false) {
+  const k = controlKeys(team);
+  if (!isHumanTeam(match, team)) {
+    if (team === 'away') match.userId2 = null;
     return;
   }
   const ball = match.ball;
   const owner = ball.owner;
 
   // 1. Our outfield player has the ball: control him.
-  if (owner && owner.team === match.userTeam && !owner.gk) {
-    if (match.userId !== owner.id) {
-      match.userId = owner.id;
-      match.shotCharge = 0;
+  if (owner && owner.team === team && !owner.gk) {
+    if (match[k.id] !== owner.id) {
+      match[k.id] = owner.id;
+      match[k.charge] = 0;
     }
     return;
   }
@@ -872,15 +958,15 @@ export function updateUserControl(match, force = false) {
   // 2. A pass is on its way to one of our players: control the receiver.
   if (
     !owner
-    && ball.passTeam === match.userTeam
+    && ball.passTeam === team
     && ball.passTimer > 0
     && ball.passTargetId != null
   ) {
     const target = playerById(match, ball.passTargetId);
     if (target && !target.gk) {
-      if (match.userId !== target.id) {
-        match.userId = target.id;
-        match.shotCharge = 0;
+      if (match[k.id] !== target.id) {
+        match[k.id] = target.id;
+        match[k.charge] = 0;
       }
       return;
     }
@@ -888,44 +974,69 @@ export function updateUserControl(match, force = false) {
 
   // 3. Otherwise control the outfield player nearest to the ball
   //    (with hysteresis so control does not flicker between two players).
-  const list = sortedOutfieldByBall(match, match.userTeam);
+  const list = sortedOutfieldByBall(match, team);
   if (!list.length) {
-    match.userId = null;
+    match[k.id] = null;
     return;
   }
   const nearest = list[0];
-  const cur = playerById(match, match.userId);
+  const cur = playerById(match, match[k.id]);
 
-  if (force || !cur || cur.team !== match.userTeam || cur.gk) {
+  if (force || !cur || cur.team !== team || cur.gk) {
     if (!cur || cur.id !== nearest.id || force) {
-      match.userId = nearest.id;
-      match.shotCharge = 0;
+      match[k.id] = nearest.id;
+      match[k.charge] = 0;
     }
     return;
   }
-  if (match.userSwitchLock > 0) return;
+  if (match[k.lock] > 0) return;
 
   const curDist = dist(cur.x, cur.y, ball.x, ball.y);
   const nearDist = dist(nearest.x, nearest.y, ball.x, ball.y);
   if (nearest.id !== cur.id && nearDist + 14 < curDist) {
-    match.userId = nearest.id;
-    match.shotCharge = 0;
+    match[k.id] = nearest.id;
+    match[k.charge] = 0;
   }
 }
 
-function switchUser(match) {
-  if (match.autoPilot) return;
+// Update P1 (home) and, when enabled, P2 (away). Kept exported under its
+// original name; every possession change, kickoff, goal and restart calls it.
+export function updateUserControl(match, force = false) {
+  if (match.autoPilot) {
+    match.userId = -1;
+  } else {
+    updateTeamControl(match, 'home', force);
+  }
+  if (match.awayManual) updateTeamControl(match, 'away', force);
+  else match.userId2 = null;
+}
+
+// Enable/disable Player 2 (both teams manual). Picks the away outfield player
+// nearest to the ball when enabled and clears any stale P2 input state.
+export function setAwayManual(match, enabled) {
+  match.awayManual = Boolean(enabled);
+  match.userId2 = null;
+  match.userSwitchLock2 = 0;
+  match.shotCharge2 = 0;
+  match.shotHeldPrev2 = false;
+  match.passHints2 = null;
+  updateUserControl(match, true);
+}
+
+function switchTeamControl(match, team) {
+  const k = controlKeys(team);
+  if (!isHumanTeam(match, team)) return;
   const ball = match.ball;
   // Never take control away from our own ball carrier.
-  if (ball.owner && ball.owner.team === match.userTeam && !ball.owner.gk) return;
-  const list = sortedOutfieldByBall(match, match.userTeam);
+  if (ball.owner && ball.owner.team === team && !ball.owner.gk) return;
+  const list = sortedOutfieldByBall(match, team);
   if (!list.length) return;
-  const idx = list.findIndex((p) => p.id === match.userId);
+  const idx = list.findIndex((p) => p.id === match[k.id]);
   const next = list[(idx + 1 + list.length) % list.length];
   if (next) {
-    match.userId = next.id;
-    match.userSwitchLock = 1.3;
-    match.shotCharge = 0;
+    match[k.id] = next.id;
+    match[k.lock] = 1.3;
+    match[k.charge] = 0;
   }
 }
 
@@ -936,7 +1047,17 @@ function switchUser(match) {
 function updateUserPlayer(match, p, input, dt) {
   let mx = input.moveX || 0;
   let my = input.moveY || 0;
-  const m = Math.hypot(mx, my);
+  let m = Math.hypot(mx, my);
+  const hasBall = match.ball.owner === p;
+  const dribbling = hasBall && p.dribbleTimer > 0;
+
+  // A dribble burst with no direction held carries the player along the
+  // direction locked in when D was pressed.
+  if (dribbling && m < 0.2) {
+    mx = p.dribbleDirX;
+    my = p.dribbleDirY;
+    m = 1;
+  }
   if (m > 1) {
     mx /= m;
     my /= m;
@@ -947,10 +1068,11 @@ function updateUserPlayer(match, p, input, dt) {
   else p.stamina = Math.min(100, p.stamina + MATCH.staminaRegen * dt);
 
   const speed = MATCH.userSpeed
-    * (match.ball.owner === p ? 0.96 : 1)
+    * (hasBall ? 0.96 : 1)
     * (sprinting ? MATCH.userSprint : 1)
+    * (dribbling ? 1.36 : 1)
     * (p.stamina < 8 ? 0.92 : 1);
-  accelerate(p, mx * speed, my * speed, MATCH.userAccel, dt);
+  accelerate(p, mx * speed, my * speed, MATCH.userAccel * (dribbling ? 1.4 : 1), dt);
   moveWithVelocity(match, p, dt);
 }
 
@@ -1220,7 +1342,7 @@ function separatePlayers(match) {
   }
 }
 
-function updateAllPlayers(match, dt, input) {
+function updateAllPlayers(match, dt, input, input2) {
   const ball = match.ball;
   const owner = ball.owner;
   const passing = !owner && Boolean(ball.passTeam) && ball.passTimer > 0;
@@ -1251,8 +1373,10 @@ function updateAllPlayers(match, dt, input) {
       updateGoalkeeper(match, p, dt);
       continue;
     }
-    const isUser = !match.autoPilot && match.userId === p.id;
-    if (isUser) updateUserPlayer(match, p, input, dt);
+    const isHomeUser = !match.autoPilot && match.userId === p.id;
+    const isAwayUser = match.awayManual && match.userId2 === p.id;
+    if (isHomeUser) updateUserPlayer(match, p, input, dt);
+    else if (isAwayUser) updateUserPlayer(match, p, input2, dt);
     else aiPlayer(match, p, ctx, dt);
   }
 
@@ -1267,8 +1391,10 @@ function integrateBall(match, dt) {
   const ball = match.ball;
   if (ball.owner) {
     const p = ball.owner;
-    const tx = p.x + Math.cos(p.facing) * MATCH.dribbleOffset;
-    const ty = p.y + Math.sin(p.facing) * MATCH.dribbleOffset;
+    // A dribble burst knocks the ball a little further ahead.
+    const offset = MATCH.dribbleOffset + (p.dribbleTimer > 0 ? 4.4 : 0);
+    const tx = p.x + Math.cos(p.facing) * offset;
+    const ty = p.y + Math.sin(p.facing) * offset;
     const k = 1 - Math.exp(-26 * dt);
     ball.x += (tx - ball.x) * k;
     ball.y += (ty - ball.y) * k;
@@ -1396,18 +1522,22 @@ export function pickUserShotAim(match, user, input = {}) {
   return CY + dir * 31;
 }
 
-function handleUserActions(match, input, flags, dt) {
+// Input-driven actions for one human team: switch, pass (P / U), dribble
+// (D / H), charged shot (Space / Enter) or lunge tackle when defending.
+function handleTeamActions(match, team, input, flags, dt) {
   const ball = match.ball;
-  let user = getUserPlayer(match);
+  const k = controlKeys(team);
+  const currentUser = () => (team === 'home' ? getUserPlayer(match) : getUser2Player(match));
+  let user = currentUser();
   if (!user) {
-    match.shotCharge = 0;
-    match.shotHeldPrev = input.shootHeld;
+    match[k.charge] = 0;
+    match[k.held] = input.shootHeld;
     return;
   }
 
   if (flags.switchPressed) {
-    if (!(ball.owner && ball.owner.team === match.userTeam)) switchUser(match);
-    user = getUserPlayer(match);
+    if (!(ball.owner && ball.owner.team === team)) switchTeamControl(match, team);
+    user = currentUser();
   }
 
   let justPassed = false;
@@ -1418,36 +1548,41 @@ function handleUserActions(match, input, flags, dt) {
         dirWeight: 170,
       });
       if (target) passBall(match, user, target, { noise: 0.04 });
-      match.shotCharge = 0;
+      match[k.charge] = 0;
       justPassed = true;
     } else {
-      switchUser(match);
+      switchTeamControl(match, team);
     }
-    user = getUserPlayer(match);
+    user = currentUser();
+  }
+
+  // Dribble burst (D for P1 / H for P2): only while this player has the ball.
+  if (flags.dribblePressed && user && ball.owner === user) {
+    tryDribble(match, user, input);
   }
 
   const owns = Boolean(user) && ball.owner === user;
   if (owns) {
     if (input.shootHeld) {
-      match.shotCharge = Math.min(1, match.shotCharge + dt / MATCH.shotChargeTime);
-    } else if (match.shotHeldPrev || match.shotCharge > 0) {
+      match[k.charge] = Math.min(1, match[k.charge] + dt / MATCH.shotChargeTime);
+    } else if (match[k.held] || match[k.charge] > 0) {
       const gx = goalXFor(user.team);
       const pressure = nearestOpponent(match, user).d < 26 ? 1 : 0;
       const dGoal = dist(user.x, user.y, gx, CY);
       shootBall(match, user, {
         aimY: pickUserShotAim(match, user, input),
-        power: 0.5 + 0.5 * clamp01(match.shotCharge),
+        power: 0.5 + 0.5 * clamp01(match[k.charge]),
         accuracy: 0.028 + pressure * 0.03 + dGoal * 0.00007,
       });
-      match.shotCharge = 0;
+      match[k.charge] = 0;
     }
-    match.shotHeldPrev = input.shootHeld;
+    match[k.held] = input.shootHeld;
     return;
   }
 
-  match.shotCharge = 0;
-  const teamOwnsBall = ball.owner && ball.owner.team === match.userTeam;
-  if (input.shootHeld && !match.shotHeldPrev && user && !justPassed && !teamOwnsBall) {
+  match[k.charge] = 0;
+  const teamOwnsBall = ball.owner && ball.owner.team === team;
+  if (input.shootHeld && !match[k.held] && user && !justPassed && !teamOwnsBall) {
     const dx = ball.x - user.x;
     const dy = ball.y - user.y;
     const dd = Math.hypot(dx, dy) || 1;
@@ -1460,7 +1595,7 @@ function handleUserActions(match, input, flags, dt) {
     }
     tryTackle(match, user, dirX, dirY, true);
   }
-  match.shotHeldPrev = input.shootHeld;
+  match[k.held] = input.shootHeld;
 }
 
 // ---------------------------------------------------------------------------
@@ -1474,13 +1609,16 @@ function tickTimers(match, dt) {
     if (p.kickCooldown > 0) p.kickCooldown = Math.max(0, p.kickCooldown - dt);
     if (p.stun > 0) p.stun = Math.max(0, p.stun - dt);
     if (p.recover > 0) p.recover = Math.max(0, p.recover - dt);
+    if (p.dribbleTimer > 0) p.dribbleTimer = Math.max(0, p.dribbleTimer - dt);
+    if (p.dribbleCooldown > 0) p.dribbleCooldown = Math.max(0, p.dribbleCooldown - dt);
     if (p.aiShootCooldown > 0) p.aiShootCooldown = Math.max(0, p.aiShootCooldown - dt);
-    if (match.userId !== p.id || match.autoPilot) {
+    if (!isHumanControlledPlayer(match, p)) {
       p.stamina = Math.min(100, p.stamina + MATCH.staminaRegen * dt * 0.8);
     }
   }
   if (match.ball.passTimer > 0) match.ball.passTimer = Math.max(0, match.ball.passTimer - dt);
   if (match.userSwitchLock > 0) match.userSwitchLock = Math.max(0, match.userSwitchLock - dt);
+  if (match.userSwitchLock2 > 0) match.userSwitchLock2 = Math.max(0, match.userSwitchLock2 - dt);
   for (const s of SIDES) {
     if (match.teamShootCooldown[s] > 0) match.teamShootCooldown[s] = Math.max(0, match.teamShootCooldown[s] - dt);
   }
@@ -1526,12 +1664,62 @@ function celebrate(match, dt) {
 // Main step
 // ---------------------------------------------------------------------------
 
-export function stepMatch(match, dt, input) {
-  const passPressed = Boolean(input.passPressed);
-  const switchPressed = Boolean(input.switchPressed);
+const IDLE_INPUT = {
+  moveX: 0,
+  moveY: 0,
+  sprint: false,
+  shootHeld: false,
+  passPressed: false,
+  switchPressed: false,
+  dribblePressed: false,
+};
+
+function updatePassHintsFor(match, team, input) {
+  const k = controlKeys(team);
+  const user = team === 'home' ? getUserPlayer(match) : getUser2Player(match);
+  const ball = match.ball;
+  if (!user || ball.owner !== user) {
+    match[k.hints] = null;
+    return;
+  }
+  const { best, options } = getPassOptions(match, user, {
+    dir: { x: input.moveX, y: input.moveY },
+    dirWeight: 170,
+  });
+  match[k.hints] = {
+    bestId: best ? best.id : null,
+    options: options.map((o) => ({ id: o.player.id, reachable: o.reachable, blocked: o.blocked })),
+  };
+}
+
+function takeInputFlags(input) {
+  const flags = {
+    passPressed: Boolean(input.passPressed),
+    switchPressed: Boolean(input.switchPressed),
+    dribblePressed: Boolean(input.dribblePressed),
+  };
   input.passPressed = false;
   input.switchPressed = false;
-  const flags = { passPressed, switchPressed };
+  input.dribblePressed = false;
+  return flags;
+}
+
+function parkCharges(match, input, inputB) {
+  match.shotCharge = 0;
+  match.shotHeldPrev = input.shootHeld;
+  match.shotCharge2 = 0;
+  match.shotHeldPrev2 = inputB.shootHeld;
+}
+
+// `input2` drives Player 2 (away / Bavaria Munich) while match.awayManual is
+// true. Existing callers that only pass `input` keep the single-player
+// behaviour (Player 1 home vs AI away).
+export function stepMatch(match, dt, input, input2 = null) {
+  const inputB = input2 || IDLE_INPUT;
+  const flags = takeInputFlags(input);
+  const flagsB = takeInputFlags(inputB);
+  match.passHints = null;
+  match.passHints2 = null;
 
   // Allow up to 0.08 s so High pace (1.35x) keeps its boost even if a slow
   // device renders below 60 fps (0.05 s frame cap * 1.35 = 0.0675 s).
@@ -1542,8 +1730,7 @@ export function stepMatch(match, dt, input) {
   tickTimers(match, dt);
 
   if (match.state === 'fulltime') {
-    match.shotCharge = 0;
-    match.shotHeldPrev = input.shootHeld;
+    parkCharges(match, input, inputB);
     return;
   }
 
@@ -1555,8 +1742,7 @@ export function stepMatch(match, dt, input) {
       match.state = 'play';
       updateUserControl(match, true);
     }
-    match.shotCharge = 0;
-    match.shotHeldPrev = input.shootHeld;
+    parkCharges(match, input, inputB);
     return;
   }
 
@@ -1570,8 +1756,7 @@ export function stepMatch(match, dt, input) {
     ball.vy *= f;
     celebrate(match, dt);
     if (match.stateTimer <= 0) startKickoff(match, other(match.lastGoalTeam));
-    match.shotCharge = 0;
-    match.shotHeldPrev = input.shootHeld;
+    parkCharges(match, input, inputB);
     return;
   }
 
@@ -1583,14 +1768,14 @@ export function stepMatch(match, dt, input) {
       startKickoff(match, 'away', { silent: true });
       match.events.push({ type: 'secondHalf' });
     }
-    match.shotCharge = 0;
-    match.shotHeldPrev = input.shootHeld;
+    parkCharges(match, input, inputB);
     return;
   }
 
   if (match.state === 'restart') {
     updateRestart(match, dt);
     match.shotHeldPrev = input.shootHeld;
+    match.shotHeldPrev2 = inputB.shootHeld;
     return;
   }
 
@@ -1611,8 +1796,7 @@ export function stepMatch(match, dt, input) {
     ball.passTargetId = null;
     ball.passTimer = 0;
     ball.shot = null;
-    match.shotCharge = 0;
-    match.shotHeldPrev = input.shootHeld;
+    parkCharges(match, input, inputB);
     match.events.push({ type: 'halftime', score: { ...match.score } });
     return;
   }
@@ -1627,14 +1811,14 @@ export function stepMatch(match, dt, input) {
     ball.passTargetId = null;
     ball.passTimer = 0;
     ball.shot = null;
-    match.shotCharge = 0;
-    match.shotHeldPrev = input.shootHeld;
+    parkCharges(match, input, inputB);
     match.events.push({ type: 'fulltime', score: { ...match.score } });
     return;
   }
 
-  handleUserActions(match, input, flags, dt);
-  updateAllPlayers(match, dt, input);
+  if (!match.autoPilot) handleTeamActions(match, 'home', input, flags, dt);
+  if (match.awayManual) handleTeamActions(match, 'away', inputB, flagsB, dt);
+  updateAllPlayers(match, dt, input, inputB);
 
   const prevX = match.ball.x;
   const prevY = match.ball.y;
@@ -1642,9 +1826,14 @@ export function stepMatch(match, dt, input) {
   handleOutOfPlay(match);
   if (match.state !== 'play') {
     match.shotHeldPrev = input.shootHeld;
+    match.shotHeldPrev2 = inputB.shootHeld;
     return;
   }
   resolveLooseBall(match, prevX, prevY);
   updateUserControl(match);
+  updatePassHintsFor(match, 'home', input);
+  if (match.awayManual) updatePassHintsFor(match, 'away', inputB);
+  else match.passHints2 = null;
   match.shotHeldPrev = input.shootHeld;
+  match.shotHeldPrev2 = inputB.shootHeld;
 }

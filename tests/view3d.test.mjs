@@ -11,21 +11,26 @@ import {
   worldSectorU,
 } from '../src/view3d.js';
 
-test('Luigi is Baercelona goalkeeper #1 (and still 11 v 11)', () => {
-  const squad = TEAMS.baercelona.squad;
-  assert.equal(squad.length, 11);
-  assert.deepEqual(squad[0], { number: 1, name: 'Luigi', position: 'GK' });
+test('Luigi is Bavaria Munich goalkeeper #1 (and still 11 v 11)', () => {
+  const homeSquad = TEAMS.baercelona.squad;
+  const awaySquad = TEAMS.bavaria.squad;
+  assert.equal(homeSquad.length, 11);
+  assert.equal(awaySquad.length, 11);
+  assert.deepEqual(homeSquad[0], { number: 1, name: 'Lino Baerwart', position: 'GK' });
+  assert.deepEqual(awaySquad[0], { number: 1, name: 'Luigi', position: 'GK' });
   assert.equal(FORMATION_SLOTS[TEAMS.baercelona.formation][0].role, 'GK');
-  assert.equal(squad.filter((p) => p.position === 'GK').length, 1);
+  assert.equal(FORMATION_SLOTS[TEAMS.bavaria.formation][0].role, 'GK');
+  assert.equal(homeSquad.filter((p) => p.position === 'GK').length, 1);
+  assert.equal(awaySquad.filter((p) => p.position === 'GK').length, 1);
 
   const m = createMatch({ seed: 1 });
   const keepers = m.players.filter((p) => p.gk);
   assert.equal(keepers.length, 2);
-  const luigi = keepers.find((p) => p.team === 'home');
+  const luigi = keepers.find((p) => p.team === 'away');
   assert.equal(luigi.name, 'Luigi');
   assert.equal(luigi.number, 1);
   assert.equal(luigi.idx, 0);
-  assert.equal(keepers.find((p) => p.team === 'away').name, 'Manuel Berg');
+  assert.equal(keepers.find((p) => p.team === 'home').name, 'Lino Baerwart');
   assert.equal(m.players.length, 22);
 });
 
@@ -106,11 +111,11 @@ test('every player and the ball project on screen for a kickoff match', () => {
   assert.ok(Number.isFinite(bs.x) && Number.isFinite(bs.y));
   assert.ok(Math.abs(bs.x - CAM3D.cx) < 1 && Math.abs(bs.y - (CAM3D.cy - 4)) < 8);
 
-  // Goalkeepers sit in front of their own goals (Luigi left, Berg right).
-  const luigi = m.players.find((p) => p.team === 'home' && p.gk);
-  const berg = m.players.find((p) => p.team === 'away' && p.gk);
-  const lw = sceneToWorld(luigi.x, luigi.y);
-  const bw2 = sceneToWorld(berg.x, berg.y);
-  assert.ok(project3D(lw.x, lw.y, 0).x < 500, 'Luigi projects near the left goal');
-  assert.ok(project3D(bw2.x, bw2.y, 0).x > 1100, 'Manuel Berg projects near the right goal');
+  // Goalkeepers sit in front of their own goals (Lino left, Luigi right).
+  const lino = m.players.find((p) => p.team === 'home' && p.gk);
+  const luigi = m.players.find((p) => p.team === 'away' && p.gk);
+  const lw = sceneToWorld(lino.x, lino.y);
+  const luw = sceneToWorld(luigi.x, luigi.y);
+  assert.ok(project3D(lw.x, lw.y, 0).x < 500, 'Lino Baerwart projects near the left goal');
+  assert.ok(project3D(luw.x, luw.y, 0).x > 1100, 'Luigi projects near the right goal');
 });

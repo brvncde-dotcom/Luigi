@@ -2,8 +2,8 @@
 // marker, pass hint and shot-charge ring on top of the pitch.
 
 import { TEAMS } from './config.js';
-import { MATCH, getUserPlayer, pickPassTarget } from './match.js';
-import { TAU, clamp, FONT_CONDENSED, FONT_SANS, rgba } from './utils.js';
+import { MATCH, getUserPlayer, getUser2Player, playerById } from './match.js';
+import { TAU, clamp, rr, FONT_CONDENSED, FONT_SANS, rgba } from './utils.js';
 
 const HOME = TEAMS.baercelona.colors;
 const AWAY = TEAMS.bavaria.colors;
@@ -20,13 +20,16 @@ function drawShadow(c, x, y, rx, ry, alpha = 0.42) {
   c.fill();
 }
 
-function drawSelectionRing(c, x, y, time, charging) {
+function drawSelectionRing(c, x, y, time, charging, variant = 'gold') {
+  const rose = variant === 'rose';
   const pulse = 0.5 + 0.5 * Math.sin(time * 5.2);
   c.save();
   c.translate(x, y);
-  c.strokeStyle = `rgba(255,209,102,${(0.55 + pulse * 0.35).toFixed(3)})`;
+  c.strokeStyle = rose
+    ? `rgba(255,159,181,${(0.58 + pulse * 0.35).toFixed(3)})`
+    : `rgba(255,209,102,${(0.55 + pulse * 0.35).toFixed(3)})`;
   c.lineWidth = 2.6;
-  c.shadowColor = 'rgba(255,200,80,0.75)';
+  c.shadowColor = rose ? 'rgba(255,120,150,0.8)' : 'rgba(255,200,80,0.75)';
   c.shadowBlur = 9;
   c.beginPath();
   c.ellipse(0, 2.8, 17.4 + pulse * 1.2, 11.6 + pulse * 0.8, 0, 0, TAU);
@@ -51,7 +54,8 @@ function drawSelectionRing(c, x, y, time, charging) {
     c.arc(0, 0, 19.6, 0, TAU);
     c.stroke();
     const charge = clamp(charging, 0, 1);
-    c.strokeStyle = charge > 0.85 ? '#ff7a45' : charge > 0.5 ? '#ffb84a' : '#ffe08a';
+    if (rose) c.strokeStyle = charge > 0.85 ? '#ff5c82' : charge > 0.5 ? '#ff8fa8' : '#ffd1dc';
+    else c.strokeStyle = charge > 0.85 ? '#ff7a45' : charge > 0.5 ? '#ffb84a' : '#ffe08a';
     c.lineCap = 'round';
     c.beginPath();
     c.arc(0, 0, 19.6, -Math.PI / 2, -Math.PI / 2 + charge * TAU);
@@ -60,25 +64,67 @@ function drawSelectionRing(c, x, y, time, charging) {
   }
 }
 
-function drawPassHint(c, target, time) {
+// Pass rings: cyan = a reachable teammate (no opponent blocking the lane);
+// gold rotating dashed ring with a small "P" badge = the best pass target for
+// Player 1 (P passes). Player 2 gets the same idea in rose with a "U" badge.
+function drawPassRing(c, target, time, isBest, variant = 'p1') {
   if (!target) return;
+  const p2 = variant === 'p2';
+  if (isBest) {
+    const pulse = 0.75 + 0.25 * Math.sin(time * 6);
+    c.save();
+    c.translate(target.x, target.y + 1.8);
+    c.rotate(time * 0.9);
+    c.strokeStyle = p2
+      ? `rgba(255,159,181,${(0.92 * pulse).toFixed(3)})`
+      : `rgba(255,224,138,${(0.92 * pulse).toFixed(3)})`;
+    c.lineWidth = 2.5;
+    c.shadowColor = p2 ? 'rgba(255,120,150,0.88)' : 'rgba(255,205,90,0.85)';
+    c.shadowBlur = 8;
+    c.setLineDash([6, 4]);
+    c.beginPath();
+    c.ellipse(0, 0, 17.5, 12.2, 0, 0, TAU);
+    c.stroke();
+    c.restore();
+
+    c.save();
+    rr(c, target.x + 10, target.y - 27, 15, 13, 4);
+    c.fillStyle = p2 ? '#ffb3c4' : '#ffd166';
+    c.fill();
+    c.strokeStyle = 'rgba(10,18,32,0.78)';
+    c.lineWidth = 1;
+    c.stroke();
+    c.fillStyle = p2 ? '#3a0a15' : '#261600';
+    c.font = `800 9px ${FONT_SANS}`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(p2 ? 'U' : 'P', target.x + 17.5, target.y - 20);
+    c.restore();
+    return;
+  }
+
+  const pulse = 0.5 + 0.5 * Math.sin(time * 4.4 + target.x * 0.05);
   c.save();
-  c.translate(target.x, target.y + 1.8);
-  c.rotate(time * 0.9);
-  c.strokeStyle = 'rgba(255,255,255,0.66)';
-  c.lineWidth = 2;
-  c.setLineDash([5, 5]);
+  c.strokeStyle = p2
+    ? `rgba(255,170,196,${(0.38 + pulse * 0.22).toFixed(3)})`
+    : `rgba(125,235,255,${(0.36 + pulse * 0.22).toFixed(3)})`;
+  c.lineWidth = 1.9;
   c.beginPath();
-  c.ellipse(0, 0, 17, 12, 0, 0, TAU);
+  c.ellipse(target.x, target.y + 1.8, 15.5, 10.6, 0, 0, TAU);
   c.stroke();
-  c.setLineDash([]);
   c.restore();
 }
 
 function drawPlayer(c, match, p, time, reduced) {
   const col = teamColors(p.team);
   const user = getUserPlayer(match);
-  const isUser = Boolean(user) && user.id === p.id && match.state !== 'fulltime';
+  const user2 = getUser2Player(match);
+  // 1 = Player 1 (gold), 2 = Player 2 (rose), 0 = AI / neutral.
+  const ctrl = match.state === 'fulltime' ? 0
+    : user && user.id === p.id ? 1
+      : user2 && user2.id === p.id ? 2 : 0;
+  const isUser = ctrl > 0;
+  const charge = ctrl === 1 ? match.shotCharge : ctrl === 2 ? match.shotCharge2 : 0;
   const owner = match.ball.owner === p;
   const speed = Math.hypot(p.vx, p.vy);
   const moving = speed > 18;
@@ -107,6 +153,38 @@ function drawPlayer(c, match, p, time, reduced) {
 
   // Shadow.
   drawShadow(c, x, y, 11.3, 6.9, 0.42);
+
+  // Dribble burst: teal ring + speed streaks behind the carrier.
+  const dribbling = owner && p.dribbleTimer > 0;
+  if (dribbling) {
+    const pulse = 0.55 + 0.35 * Math.sin(time * 20);
+    c.save();
+    c.strokeStyle = `rgba(94,240,205,${pulse.toFixed(3)})`;
+    c.lineWidth = 2.4;
+    c.shadowColor = 'rgba(94,240,205,0.85)';
+    c.shadowBlur = 9;
+    c.beginPath();
+    c.ellipse(x, y + 2.6, 18.5, 12.2, 0, 0, TAU);
+    c.stroke();
+    c.restore();
+    if (speed > 20) {
+      const ux = p.vx / speed;
+      const uy = p.vy / speed;
+      const px = -uy;
+      const py = ux;
+      c.save();
+      c.strokeStyle = 'rgba(140,255,225,0.5)';
+      c.lineWidth = 1.8;
+      c.lineCap = 'round';
+      for (const off of [-6, 0, 6]) {
+        c.beginPath();
+        c.moveTo(x - ux * 15 + px * off, y - uy * 15 + py * off);
+        c.lineTo(x - ux * 27 + px * off * 1.35, y - uy * 27 + py * off * 1.35);
+        c.stroke();
+      }
+      c.restore();
+    }
+  }
 
   // Feet + arms (rotate into facing frame; +x = forward, +y = right side).
   // Everything in this local frame is drawn at 1.32x for readability.
@@ -188,8 +266,8 @@ function drawPlayer(c, match, p, time, reduced) {
   c.stroke();
 
   // If charging a shot, a tiny power glow around the ball foot.
-  if (isUser && match.shotCharge > 0) {
-    c.strokeStyle = rgba(GOLD, 0.35 + match.shotCharge * 0.5);
+  if (isUser && charge > 0) {
+    c.strokeStyle = rgba(ctrl === 2 ? '#ff9fb5' : GOLD, 0.35 + charge * 0.5);
     c.lineWidth = 2;
     c.beginPath();
     c.arc(7.5, 0, 4.8, 0, TAU);
@@ -234,7 +312,7 @@ function drawPlayer(c, match, p, time, reduced) {
   c.fillText(String(p.number), nx, ny);
   c.restore();
 
-  // Goalkeeper name tag (so Luigi is easy to spot in goal).
+  // Goalkeeper name tag (Luigi is easy to spot in Bavaria's orange kit).
   if (p.gk) {
     c.save();
     c.font = `700 8px ${FONT_SANS}`;
@@ -257,7 +335,7 @@ function drawPlayer(c, match, p, time, reduced) {
     const bobMark = reduced ? 0 : Math.sin(time * 5) * 1.3;
     const my = y - 27 + bobMark;
     c.save();
-    c.fillStyle = GOLD;
+    c.fillStyle = ctrl === 2 ? '#ff9fb5' : GOLD;
     c.strokeStyle = 'rgba(10,18,32,0.85)';
     c.lineWidth = 1.6;
     c.lineJoin = 'round';
@@ -293,6 +371,16 @@ function drawBall(c, match, time, reduced) {
       c.fillStyle = `rgba(255,255,255,${(0.12 - i * 0.03).toFixed(3)})`;
       c.beginPath();
       c.arc(b.x - b.vx * inv * back, b.y - b.vy * inv * back, r * (1 - i * 0.14), 0, TAU);
+      c.fill();
+    }
+  } else if (b.owner && b.owner.dribbleTimer > 0 && speed > 25) {
+    // Teal trail while dribbling.
+    const inv = 1 / speed;
+    for (let i = 1; i <= 3; i++) {
+      const back = i * 5.6;
+      c.fillStyle = `rgba(140,255,225,${(0.22 - i * 0.05).toFixed(3)})`;
+      c.beginPath();
+      c.arc(b.x - b.vx * inv * back, b.y - b.vy * inv * back, r * (1 - i * 0.12), 0, TAU);
       c.fill();
     }
   }
@@ -363,18 +451,33 @@ export function renderMatch(c, match, time, options = {}) {
   const reduced = Boolean(options.reducedMotion);
   const ball = match.ball;
   const user = getUserPlayer(match);
+  const user2 = getUser2Player(match);
 
-  // Under-player markers.
+  // Under-player markers: Player 1 gold, Player 2 rose.
   if (user) {
     const charging = ball.owner === user ? match.shotCharge : 0;
-    drawSelectionRing(c, user.x, user.y, time, charging);
+    drawSelectionRing(c, user.x, user.y, time, charging, 'gold');
+  }
+  if (user2) {
+    const charging = ball.owner === user2 ? match.shotCharge2 : 0;
+    drawSelectionRing(c, user2.x, user2.y, time, charging, 'rose');
   }
 
-  // Pass hint: when the user has the ball, show the best available pass.
-  if (user && ball.owner === user && match.state === 'play') {
-    const target = pickPassTarget(match, user, { dirWeight: 0 });
-    drawPassHint(c, target, time);
-  }
+  // Pass options (P1: cyan + gold "P" best; P2: pale rose + rose "U" best).
+  const drawHints = (ownerPlayer, hints, variant) => {
+    if (!ownerPlayer || ball.owner !== ownerPlayer || match.state !== 'play' || !hints) return;
+    for (const opt of hints.options) {
+      if (!opt.reachable || opt.id === hints.bestId) continue;
+      const mate = playerById(match, opt.id);
+      if (mate) drawPassRing(c, mate, time, false, variant);
+    }
+    if (hints.bestId != null) {
+      const best = playerById(match, hints.bestId);
+      if (best) drawPassRing(c, best, time, true, variant);
+    }
+  };
+  drawHints(user, match.passHints, 'p1');
+  drawHints(user2, match.passHints2, 'p2');
 
   drawGoalFlashRing(c, match, time);
 

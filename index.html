@@ -4,8 +4,14 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#040a16" />
-  <meta name="description" content="Baercelona vs Bavaria Munich — a browser soccer game. 22 players, Luigi in goal, live score, animated crowd, and a switchable 3D stadium view." />
+  <meta name="description" content="Baercelona vs Bavaria Munich — a browser soccer game. 22 players, Luigi in goal for Bavaria Munich, dribbling, pass options, live crowd, 3D view, selectable pace, local 2 Players mode, gamepads and a same-Wi-Fi LAN phone controller." />
   <title>Baercelona vs Bavaria Munich · Bären Arena</title>
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Luigi Soccer" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2308142b'/%3E%3Ccircle cx='32' cy='32' r='20' fill='%232f8c4a'/%3E%3Cpath d='M32 12v40M12 32h40' stroke='%23fff' stroke-width='3'/%3E%3Ccircle cx='32' cy='32' r='7' fill='none' stroke='%23fff' stroke-width='3'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -36,7 +42,14 @@
           <button class="pace__opt" type="button" data-pace="slow" aria-pressed="false" title="Slow match pace (0.7×)">Slow</button>
           <button class="pace__opt" type="button" data-pace="medium" aria-pressed="true" title="Medium match pace (1×)">Medium</button>
           <button class="pace__opt" type="button" data-pace="high" aria-pressed="false" title="High match pace (1.35×)">High</button>
-          <span class="kbd" aria-hidden="true">P</span>
+          <span class="kbd" aria-hidden="true">T</span>
+        </div>
+
+        <div class="mode glass" role="group" aria-label="Play mode">
+          <span class="mode__label">Mode</span>
+          <button class="mode__opt" type="button" data-mode="auto" aria-pressed="true" title="One team auto: you control Baercelona, AI controls Bavaria Munich">1P vs AI</button>
+          <button class="mode__opt" type="button" data-mode="manual" aria-pressed="false" title="Both teams manual: Player 1 = Baercelona, Player 2 = Bavaria Munich">2 Players</button>
+          <span class="kbd" aria-hidden="true">B</span>
         </div>
       </div>
 
@@ -66,14 +79,14 @@
           aria-haspopup="dialog"
           aria-controls="lineups"
           aria-expanded="false"
-          title="Show line-ups (L)"
+          title="Show line-ups (G)"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M5 6.5h14M5 12h14M5 17.5h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             <circle cx="18" cy="17.5" r="2" fill="currentColor" />
           </svg>
           <span class="chip-btn__label">Line-ups</span>
-          <span class="kbd" aria-hidden="true">L</span>
+          <span class="kbd" aria-hidden="true">G</span>
         </button>
 
         <button
@@ -97,12 +110,19 @@
 
     <footer class="hud hud--bottom">
       <div class="dock glass" role="group" aria-label="Match and crowd controls">
-        <button id="btn-pass" class="dock__btn dock__btn--play" type="button" title="Pass (J)">
+        <button id="btn-pass" class="dock__btn dock__btn--play" type="button" title="Pass to the highlighted target (P)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 12h12M11 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
           <span>Pass</span>
-          <span class="kbd" aria-hidden="true">J</span>
+          <span class="kbd" aria-hidden="true">P</span>
+        </button>
+        <button id="btn-dribble" class="dock__btn dock__btn--play" type="button" title="Dribble burst with the ball (D)">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M13.5 2.5L5.5 13h5l-1 8.5L18 10h-5.2l.7-7.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+          </svg>
+          <span>Dribble</span>
+          <span class="kbd" aria-hidden="true">D</span>
         </button>
         <button id="btn-shoot" class="dock__btn dock__btn--primary" type="button" title="Hold to charge a shot, release to shoot (Space)">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -131,7 +151,47 @@
           <span class="kbd" aria-hidden="true">O</span>
         </button>
       </div>
-      <p class="hint" id="hint">WASD / arrows move · Shift sprint · Q switch · J pass · hold Space to shoot · V 2D/3D · P pace</p>
+      <div class="legend glass" id="legend" aria-label="Controls legend">
+        <span class="legend__item"><span class="legend__keys"><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd></span> Move</span>
+        <span class="legend__item"><kbd>Shift</kbd> Sprint</span>
+        <span class="legend__item"><kbd>P</kbd> Pass</span>
+        <span class="legend__item"><kbd>D</kbd> Dribble</span>
+        <span class="legend__item"><kbd>Space</kbd> Shoot · hold to charge</span>
+        <span class="legend__item"><kbd>Q</kbd> Switch player</span>
+        <span class="legend__item"><kbd>C</kbd> Cheer</span>
+        <span class="legend__item"><kbd>O</kbd> La Ola</span>
+        <span class="legend__item"><kbd>V</kbd> 2D / 3D</span>
+        <span class="legend__item"><kbd>T</kbd> Pace</span>
+        <span class="legend__item"><kbd>B</kbd> Mode: 1P / 2P</span>
+        <span class="legend__item"><kbd>G</kbd> Line-ups</span>
+        <span class="legend__item"><kbd>M</kbd> Sound</span>
+        <span class="legend__item"><kbd>Esc</kbd> Close · <kbd>Enter</kbd> Rematch</span>
+        <span class="legend__item legend__item--note"><i class="legend__ring legend__ring--cyan"></i>P1 pass <i class="legend__ring legend__ring--gold"></i>Best (P)</span>
+        <span class="legend__item legend__item--note legend__item--p2note"><i class="legend__ring legend__ring--rose"></i>P2 pass <i class="legend__ring legend__ring--rose"></i>Best (U)</span>
+        <div class="legend__row legend__row--p2" aria-label="Player 2 controls">
+          <span class="legend__tag legend__tag--p2">P2 · Bavaria Munich</span>
+          <span class="legend__item"><span class="legend__keys"><kbd>I</kbd><kbd>J</kbd><kbd>K</kbd><kbd>L</kbd></span> Move</span>
+          <span class="legend__item"><kbd>Right Shift</kbd> Sprint</span>
+          <span class="legend__item"><kbd>U</kbd> Pass</span>
+          <span class="legend__item"><kbd>H</kbd> Dribble</span>
+          <span class="legend__item"><kbd>Enter</kbd> Shoot · hold to charge</span>
+          <span class="legend__item"><kbd>N</kbd> Switch player</span>
+        </div>
+        <div class="legend__row legend__row--pad" aria-label="Gamepad controls">
+          <span class="legend__tag legend__tag--pad">Gamepad · Switch Pro / DualSense / DualShock</span>
+          <span class="legend__item">Stick / D-pad Move</span>
+          <span class="legend__item"><kbd>A</kbd>/<kbd>Cross</kbd> Pass · bottom button</span>
+          <span class="legend__item"><kbd>B</kbd>/<kbd>Circle</kbd> Shoot · hold · right button</span>
+          <span class="legend__item"><kbd>X</kbd>/<kbd>Square</kbd> Dribble · left button</span>
+          <span class="legend__item"><kbd>Y</kbd>/<kbd>Triangle</kbd> Switch · top button</span>
+          <span class="legend__item"><kbd>RB</kbd>/<kbd>R1</kbd>/<kbd>RT</kbd> Sprint</span>
+          <span class="legend__item">Pad 1 = P1 · Pad 2 = P2 (2 Players)</span>
+        </div>
+        <div class="legend__row legend__row--lan" aria-label="LAN pad">
+          <span class="legend__tag legend__tag--lan">LAN pad</span>
+          <span class="legend__item">Open <strong id="lan-url">http://&lt;this-computer&gt;:5173/controller</strong> on a device in the same Wi-Fi — it controls Player 2 (Bavaria Munich).</span>
+        </div>
+      </div>
     </footer>
 
     <!-- Touch controls (shown on coarse pointers / after the first touch) -->
@@ -159,6 +219,7 @@
 
       <div class="touch-actions" role="group" aria-label="Match actions">
         <button id="btn-touch-sprint" class="touch-btn touch-btn--sprint" type="button" aria-label="Hold to sprint">Sprint</button>
+        <button id="btn-touch-dribble" class="touch-btn touch-btn--dribble" type="button" aria-label="Dribble burst">Dribble</button>
         <button id="btn-touch-pass" class="touch-btn touch-btn--pass" type="button" aria-label="Pass">Pass</button>
         <button id="btn-touch-shoot" class="touch-btn touch-btn--shoot" type="button" aria-label="Hold to charge, release to shoot">Shoot</button>
       </div>
@@ -200,7 +261,7 @@
       <div id="lineups-body" class="drawer__body"></div>
       <footer class="drawer__foot">
         <span class="drawer__dot" aria-hidden="true"></span>
-        <p><strong>You control Baercelona.</strong> Move with WASD / arrows or the joystick, pass with J / Pass, and hold Space / Shoot to fire.</p>
+        <p><strong>You control Baercelona.</strong> Arrow keys or the joystick move, P / Pass passes to the highlighted target, D / Dribble bursts forward, and hold Space / Shoot to fire.</p>
       </footer>
     </aside>
 

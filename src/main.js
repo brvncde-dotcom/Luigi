@@ -11,10 +11,13 @@ import {
   stepMatch,
   createEmptyInput,
   getUserPlayer,
+  getUser2Player,
+  setAwayManual,
   formatClock,
   phaseLabel,
 } from './match.js';
 import { createControls } from './controls.js';
+import { createLanPad } from './lanpad.js';
 
 const stage = document.getElementById('stage');
 const canvas = document.getElementById('scene');
@@ -34,9 +37,12 @@ const audio = new CrowdAudio();
 const urlParams = new URLSearchParams(window.location.search);
 const initialView3D = urlParams.get('view') === '3d';
 const initialPace = PACE_PRESETS[urlParams.get('pace')] ? urlParams.get('pace') : 'medium';
+// mode=2p deep link starts in both-teams-manual mode.
+const initialMode = urlParams.get('mode') === '2p' ? 'manual' : 'auto';
 const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 const inputState = createEmptyInput();
+const input2State = createEmptyInput();
 let controls = null;
 
 let drawerOpen = false;
@@ -51,7 +57,8 @@ const app = {
   soundOn: false,
   view3d: initialView3D,
   pace: initialPace,
-  match: createMatch({ seed: INITIAL_SEED }),
+  playMode: initialMode,
+  match: createMatch({ seed: INITIAL_SEED, awayManual: initialMode === 'manual' }),
 };
 
 // DOM references.
@@ -62,7 +69,7 @@ const btnSound = document.getElementById('btn-sound');
 const btnView3d = document.getElementById('btn-view3d');
 const btnCloseLineups = document.getElementById('btn-close-lineups');
 const btnRematch = document.getElementById('btn-rematch');
-const hint = document.getElementById('hint');
+const legendEl = document.getElementById('legend');
 const drawer = document.getElementById('lineups');
 const scrim = document.getElementById('scrim');
 const lineupsBody = document.getElementById('lineups-body');
@@ -125,10 +132,12 @@ function frame(now) {
   app.time += dt;
 
   // Pause the match while the line-up drawer is open. Pace scales the whole
-  // simulation step (players, ball, timers and the match clock).
+  // simulation step (players, ball, timers and the match clock). controls.update()
+  // polls gamepads + the LAN pad every frame before the engine step.
   if (!drawerOpen && controls) {
+    controls.update();
     const pace = PACE_PRESETS[app.pace] || PACE_PRESETS.medium;
-    stepMatch(app.match, dt * pace.multiplier, controls.input);
+    stepMatch(app.match, dt * pace.multiplier, controls.input, controls.input2);
     handleMatchEvents();
   }
 
@@ -205,12 +214,15 @@ function showToast(text, hold = 1200) {
 }
 
 function showKickoffBanner() {
+  const manual = app.playMode === 'manual';
   showBanner({
     kicker: 'KICK-OFF',
-    title: 'Baercelona get us underway',
-    detail: 'You control Baercelona  ·  Beat Bavaria Munich',
+    title: manual ? '2 Players: Baercelona vs Bavaria Munich' : 'Baercelona get us underway',
+    detail: manual
+      ? 'P1: arrows · P pass · D dribble · Space shoot   |   P2: IJKL · U pass · H dribble · Enter shoot'
+      : 'You control Baercelona  ·  Beat Bavaria Munich',
     tone: 'home',
-    hold: 2500,
+    hold: manual ? 3200 : 2500,
   });
 }
 
@@ -285,6 +297,33 @@ function setPace(pace, options = {}) {
 function cyclePace() {
   const idx = PACE_ORDER.indexOf(app.pace);
   setPace(PACE_ORDER[(idx + 1 + PACE_ORDER.length) % PACE_ORDER.length]);
+}
+
+// ---- Play mode: 1P vs AI (one team auto) <-> 2 Players (both manual) -------
+
+function setPlayMode(mode, options = {}) {
+  const next = mode === 'manual' ? 'manual' : 'auto';
+  const changed = app.playMode !== next;
+  app.playMode = next;
+  stage.classList.toggle('mode-manual', next === 'manual');
+  for (const btn of document.querySelectorAll('button[data-mode]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.mode === next));
+  }
+  setAwayManual(app.match, next === 'manual');
+  controls?.clear();
+  if (changed && options.announce !== false) {
+    showToast(
+      next === 'manual'
+        ? '2 Players · P1 Baercelona (arrows)  ·  P2 Bavaria Munich (IJKL)'
+        : '1P vs AI · Bavaria Munich is AI again',
+      1700,
+    );
+  }
+  lastFrame = performance.now();
+}
+
+function togglePlayMode() {
+  setPlayMode(app.playMode === 'manual' ? 'auto' : 'manual');
 }
 
 async function toggleSound(force) {
@@ -368,7 +407,11 @@ function rematch() {
   hideBanner();
   toastEl?.classList.remove('is-visible');
   rematchCount += 1;
-  app.match = createMatch({ seed: INITIAL_SEED + rematchCount * 7919 });
+  app.match = createMatch({
+    seed: INITIAL_SEED + rematchCount * 7919,
+    awayManual: app.playMode === 'manual',
+  });
+  setAwayManual(app.match, app.playMode === 'manual');
   controls?.clear();
   lastFrame = performance.now();
   showKickoffBanner();
@@ -520,12 +563,35 @@ drawer?.addEventListener('keydown', (event) => {
 });
 
 // ---------------------------------------------------------------------------
+// LAN controller bridge (same Wi-Fi phone/tablet controls Player 2)
+// ---------------------------------------------------------------------------
+
+let lanAutoSwitched = false;
+const lanPad = createLanPad({
+  onChange: ({ available, connected }) => {
+    stage.classList.toggle('has-lanpad', available);
+    const urlEl = document.getElementById('lan-url');
+    if (available && urlEl) {
+      urlEl.textContent = `${window.location.origin}/controller`;
+    }
+    if (connected && !lanAutoSwitched) {
+      lanAutoSwitched = true;
+      if (app.playMode !== 'manual') {
+        setPlayMode('manual');
+        showToast('Phone controller connected · 2 Players mode', 1900);
+      }
+    }
+  },
+});
+
+// ---------------------------------------------------------------------------
 // Controls & boot
 // ---------------------------------------------------------------------------
 
 controls = createControls({
   stage,
   input: inputState,
+  input2: input2State,
   actions: {
     cheer: () => triggerCheer(),
     ola: () => triggerOla(),
@@ -533,6 +599,17 @@ controls = createControls({
     toggleView3d: () => toggleView3D(),
     setPace: (pace) => setPace(pace),
     cyclePace: () => cyclePace(),
+    setMode: (mode) => setPlayMode(mode),
+    toggleManualMode: () => togglePlayMode(),
+    manualMode: () => app.playMode === 'manual',
+    readLanPad: () => lanPad.read(),
+    gamepadsChanged: (count) => {
+      if (count > 0) {
+        showToast(count > 1
+          ? `${count} gamepads connected · P1 + P2 ready`
+          : 'Gamepad connected · P1 ready (add a 2nd pad or LAN pad for P2)', 1900);
+      }
+    },
     openLineups,
     closeLineups,
     rematch,
@@ -541,12 +618,24 @@ controls = createControls({
   },
 });
 
+lanPad.start();
+
 buildLineups();
 resize();
 setView3D(app.view3d, { announce: false });
 setPace(app.pace, { announce: false });
+setPlayMode(app.playMode, { announce: false });
 showKickoffBanner();
 requestAnimationFrame(frame);
+
+// Offline / installable PWA (GitHub Pages + any HTTPS/localhost host). Ignored
+// silently on plain-HTTP LAN addresses where service workers are unavailable.
+if ('serviceWorker' in navigator && (window.isSecureContext || location.hostname === 'localhost')
+  && urlParams.get('sw') !== '0') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
 
 // Debug / QA surface (used by the browser QA script; harmless in prod).
 window.__soccer = {
@@ -555,6 +644,7 @@ window.__soccer = {
   renderer,
   controls,
   input: controls.input,
+  input2: controls.input2,
   triggerCheer,
   triggerOla,
   openLineups,
@@ -564,6 +654,7 @@ window.__soccer = {
   getState() {
     const m = app.match;
     const u = getUserPlayer(m);
+    const u2 = getUser2Player(m);
     const owner = m.ball.owner;
     return {
       time: app.time,
@@ -585,9 +676,14 @@ window.__soccer = {
         pace: b.dataset.pace,
         pressed: b.getAttribute('aria-pressed'),
       })),
+      playMode: app.playMode,
+      modeButtons: [...document.querySelectorAll('button[data-mode]')].map((b) => ({
+        mode: b.dataset.mode,
+        pressed: b.getAttribute('aria-pressed'),
+      })),
       view: view ? { ...view } : null,
       canvas: { width: canvas.width, height: canvas.height, dpr },
-      hint: hint ? hint.textContent : null,
+      legend: legendEl ? legendEl.textContent.replace(/\s+/g, ' ').trim() : null,
       banner: {
         visible: Boolean(banner?.classList.contains('is-visible')),
         kicker: bannerKicker?.textContent || '',
@@ -609,14 +705,28 @@ window.__soccer = {
         kickoffTeam: m.kickoffTeam,
         players: m.players.length,
         owner: owner ? { id: owner.id, name: owner.name, team: owner.team, gk: owner.gk } : null,
-        user: u ? { id: u.id, name: u.name, number: u.number, x: u.x, y: u.y, stamina: u.stamina } : null,
+        user: u ? {
+          id: u.id, name: u.name, number: u.number, x: u.x, y: u.y, stamina: u.stamina,
+          dribbleTimer: +u.dribbleTimer.toFixed(3), dribbleCooldown: +u.dribbleCooldown.toFixed(3),
+        } : null,
         userId: m.userId,
+        user2: u2 ? {
+          id: u2.id, name: u2.name, number: u2.number, x: u2.x, y: u2.y, stamina: u2.stamina,
+          dribbleTimer: +u2.dribbleTimer.toFixed(3), dribbleCooldown: +u2.dribbleCooldown.toFixed(3),
+        } : null,
+        userId2: m.userId2,
+        awayManual: m.awayManual,
         ball: { x: m.ball.x, y: m.ball.y, vx: m.ball.vx, vy: m.ball.vy, passTargetId: m.ball.passTargetId },
+        passHints: m.passHints ? JSON.parse(JSON.stringify(m.passHints)) : null,
+        passHints2: m.passHints2 ? JSON.parse(JSON.stringify(m.passHints2)) : null,
         shotCharge: m.shotCharge,
+        shotCharge2: m.shotCharge2,
         stats: JSON.parse(JSON.stringify(m.stats)),
         eventsPending: m.events.length,
       },
       input: { ...controls.input },
+      input2: { ...controls.input2 },
+      lanPad: { available: lanPad.isAvailable(), connected: lanPad.isConnected() },
     };
   },
 };

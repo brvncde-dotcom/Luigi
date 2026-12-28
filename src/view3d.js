@@ -12,7 +12,7 @@
 import { SCENE, TEAMS, STADIUM, LED_PANELS } from './config.js';
 import { TAU, clamp, mulberry32, rr, rgba, FONT_CONDENSED, FONT_SANS } from './utils.js';
 import { waveRise, cheerEnvelope, CONFETTI_COUNT, PHONE_COUNT, FLASH_COUNT } from './crowd-model.js';
-import { getUserPlayer, pickPassTarget } from './match.js';
+import { getUserPlayer, getUser2Player, playerById } from './match.js';
 
 const HOME = TEAMS.baercelona.colors;
 const AWAY = TEAMS.bavaria.colors;
@@ -1033,7 +1033,7 @@ function drawConfetti3D(c, elapsed, state, reduced) {
 // ---- Ground markers (flat on the pitch) ------------------------------------
 
 function drawGroundRing3D(c, wx, wy, radius, style, lw, options = {}) {
-  const { rot = 0, dashed = false, dash = [5, 4], glow = 0, fill = null, alpha = 1 } = options;
+  const { rot = 0, dashed = false, dash = [5, 4], glow = 0, glowColor = 'rgba(255,205,90,0.8)', fill = null, alpha = 1 } = options;
   const segs = 32;
   const pts = [];
   for (let i = 0; i < segs; i++) {
@@ -1058,7 +1058,7 @@ function drawGroundRing3D(c, wx, wy, radius, style, lw, options = {}) {
     c.lineWidth = lw;
     if (dashed) c.setLineDash(dash);
     if (glow > 0) {
-      c.shadowColor = 'rgba(255,205,90,0.8)';
+      c.shadowColor = glowColor;
       c.shadowBlur = glow;
     }
     c.stroke();
@@ -1068,7 +1068,8 @@ function drawGroundRing3D(c, wx, wy, radius, style, lw, options = {}) {
 
 // ---- Player billboards -------------------------------------------------------
 
-function drawPlayer3D(c, match, p, time, reduced, isUser) {
+function drawPlayer3D(c, match, p, time, reduced, controller = 0) {
+  const isUser = controller > 0;
   const col = p.team === 'home' ? HOME : AWAY;
   const w = sceneToWorld(p.x, p.y);
   const g = project3D(w.x, w.y, 0);
@@ -1221,7 +1222,7 @@ function drawPlayer3D(c, match, p, time, reduced, isUser) {
   c.fillText(String(p.number), g.x, numY);
   c.restore();
 
-  // Goalkeeper name tag — Luigi is easy to find in goal.
+  // Goalkeeper name tag (Luigi in Bavaria's orange kit is easy to spot).
   if (p.gk) {
     const fs = Math.max(8, Math.min(10.5, h * 0.34));
     c.save();
@@ -1247,12 +1248,40 @@ function drawPlayer3D(c, match, p, time, reduced, isUser) {
     c.restore();
   }
 
-  // Selected-player chevron.
+  // Pass target badge above the best teammate: gold "P" for Player 1,
+  // rose "U" for Player 2.
+  const ownerTeam = match.ball.owner ? match.ball.owner.team : null;
+  let passBadge = null;
+  if (!isUser && match.state === 'play' && ownerTeam === p.team) {
+    if (match.passHints && match.passHints.bestId === p.id) {
+      passBadge = { text: 'P', bg: '#ffd166', fg: '#261600' };
+    } else if (match.passHints2 && match.passHints2.bestId === p.id) {
+      passBadge = { text: 'U', bg: '#ffb3c4', fg: '#3a0a15' };
+    }
+  }
+  if (passBadge) {
+    const fs = Math.max(9, Math.min(11, h * 0.34));
+    const bx = g.x;
+    const by = headY - headR - 9;
+    rr(c, bx - 8, by - 8, 16, 15, 4.5);
+    c.fillStyle = passBadge.bg;
+    c.fill();
+    c.strokeStyle = 'rgba(10,18,32,0.82)';
+    c.lineWidth = 1.1;
+    c.stroke();
+    c.fillStyle = passBadge.fg;
+    c.font = `800 ${fs}px ${FONT_SANS}`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(passBadge.text, bx, by - 0.5);
+  }
+
+  // Selected-player chevron (gold for P1, rose for P2).
   if (isUser) {
     const bobMark = reduced ? 0 : Math.sin(time * 5) * 1.5;
     const my = headY - headR - 10 + bobMark;
     c.save();
-    c.fillStyle = '#ffd166';
+    c.fillStyle = controller === 2 ? '#ff9fb5' : '#ffd166';
     c.strokeStyle = 'rgba(10,18,32,0.88)';
     c.lineWidth = 1.5;
     c.lineJoin = 'round';
@@ -1267,7 +1296,8 @@ function drawPlayer3D(c, match, p, time, reduced, isUser) {
   }
 
   // Shot charge bar above the player.
-  if (isUser && match.shotCharge > 0) {
+  const charge = controller === 1 ? match.shotCharge : controller === 2 ? match.shotCharge2 : 0;
+  if (isUser && charge > 0) {
     const barW = Math.max(28, h * 0.95);
     const barH = 5.5;
     const barX = g.x - barW / 2;
@@ -1278,9 +1308,10 @@ function drawPlayer3D(c, match, p, time, reduced, isUser) {
     c.strokeStyle = 'rgba(255,255,255,0.28)';
     c.lineWidth = 1;
     c.stroke();
-    const q = clamp(match.shotCharge, 0, 1);
+    const q = clamp(charge, 0, 1);
     rr(c, barX + 1, barY + 1, Math.max(1, (barW - 2) * q), barH - 2, 2);
-    c.fillStyle = q > 0.85 ? '#ff7a45' : q > 0.5 ? '#ffb84a' : '#ffe08a';
+    if (controller === 2) c.fillStyle = q > 0.85 ? '#ff5c82' : q > 0.5 ? '#ff8fa8' : '#ffd1dc';
+    else c.fillStyle = q > 0.85 ? '#ff7a45' : q > 0.5 ? '#ffb84a' : '#ffe08a';
     c.fill();
   }
 }
@@ -1312,6 +1343,17 @@ function drawBall3D(c, match, time, reduced) {
       c.fillStyle = `rgba(255,255,255,${(0.13 - i * 0.035).toFixed(3)})`;
       c.beginPath();
       c.arc(gp.x, gp.y, r * (1 - i * 0.14), 0, TAU);
+      c.fill();
+    }
+  } else if (b.owner && b.owner.dribbleTimer > 0 && speed > 25) {
+    // Teal trail while dribbling.
+    const inv = 1 / speed;
+    for (let i = 1; i <= 3; i++) {
+      const back = i * 0.3;
+      const gp = project3D(w.x - b.vx * inv * back, w.y - b.vy * inv * back, 0.45);
+      c.fillStyle = `rgba(140,255,225,${(0.24 - i * 0.055).toFixed(3)})`;
+      c.beginPath();
+      c.arc(gp.x, gp.y, r * (1 - i * 0.12), 0, TAU);
       c.fill();
     }
   }
@@ -1386,8 +1428,9 @@ export function createView3DRenderer() {
 
       const ball = match.ball;
       const user = getUserPlayer(match);
+      const user2 = getUser2Player(match);
 
-      // Ground markers.
+      // Ground markers: Player 1 gold, Player 2 rose.
       if (user) {
         const uw = sceneToWorld(user.x, user.y);
         const pulse = 0.5 + 0.5 * Math.sin(time * 5.2);
@@ -1395,16 +1438,58 @@ export function createView3DRenderer() {
           glow: 10,
           fill: 'rgba(255,205,90,0.07)',
         });
-        if (ball.owner === user && match.state === 'play') {
-          const target = pickPassTarget(match, user, { dirWeight: 0 });
-          if (target) {
-            const tw = sceneToWorld(target.x, target.y);
-            drawGroundRing3D(c, tw.x, tw.y, 1.5, 'rgba(255,255,255,0.7)', 2.2, {
+      }
+      if (user2) {
+        const uw = sceneToWorld(user2.x, user2.y);
+        const pulse = 0.5 + 0.5 * Math.sin(time * 5.2);
+        drawGroundRing3D(c, uw.x, uw.y, 1.75 + pulse * 0.12, `rgba(255,159,181,${(0.58 + pulse * 0.35).toFixed(3)})`, 3.0, {
+          glow: 10,
+          glowColor: 'rgba(255,120,150,0.82)',
+          fill: 'rgba(255,140,165,0.07)',
+        });
+      }
+
+      // Pass options: P1 = cyan rings + gold best; P2 = pale rose + rose best.
+      const drawHints3D = (ownerPlayer, hints, variant) => {
+        if (!ownerPlayer || ball.owner !== ownerPlayer || match.state !== 'play' || !hints) return;
+        const p2 = variant === 'p2';
+        for (const opt of hints.options) {
+          if (!opt.reachable || opt.id === hints.bestId) continue;
+          const mate = playerById(match, opt.id);
+          if (!mate) continue;
+          const mw = sceneToWorld(mate.x, mate.y);
+          drawGroundRing3D(c, mw.x, mw.y, 1.55, p2 ? 'rgba(255,170,196,0.68)' : 'rgba(125,235,255,0.64)', 2.3, {
+            dashed: true,
+            dash: [5, 5],
+            rot: time * 0.6,
+          });
+        }
+        if (hints.bestId != null) {
+          const best = playerById(match, hints.bestId);
+          if (best) {
+            const tw = sceneToWorld(best.x, best.y);
+            drawGroundRing3D(c, tw.x, tw.y, 1.74, p2 ? 'rgba(255,159,181,0.95)' : 'rgba(255,224,138,0.95)', 2.9, {
               dashed: true,
-              dash: [5, 5],
+              dash: [6, 4],
               rot: time * 0.9,
+              glow: 9,
+              glowColor: p2 ? 'rgba(255,120,150,0.88)' : 'rgba(255,205,90,0.85)',
+              fill: p2 ? 'rgba(255,140,165,0.07)' : 'rgba(255,205,90,0.07)',
             });
           }
+        }
+      };
+      drawHints3D(user, match.passHints, 'p1');
+      drawHints3D(user2, match.passHints2, 'p2');
+
+      // Teal ring under any player in a dribble burst.
+      for (const p of match.players) {
+        if (p.dribbleTimer > 0) {
+          const pw = sceneToWorld(p.x, p.y);
+          const dp = 0.65 + 0.3 * Math.sin(time * 20);
+          drawGroundRing3D(c, pw.x, pw.y, 1.82, `rgba(94,240,205,${dp.toFixed(3)})`, 2.9, {
+            fill: 'rgba(60,230,190,0.08)',
+          });
         }
       }
 
@@ -1423,8 +1508,10 @@ export function createView3DRenderer() {
         if (item.kind === 'ball') {
           drawBall3D(c, match, time, reduced);
         } else {
-          const isUser = Boolean(user) && item.p.id === user.id && match.state !== 'fulltime';
-          drawPlayer3D(c, match, item.p, time, reduced, isUser);
+          const ctrl = match.state === 'fulltime' ? 0
+            : user && item.p.id === user.id ? 1
+              : user2 && item.p.id === user2.id ? 2 : 0;
+          drawPlayer3D(c, match, item.p, time, reduced, ctrl);
         }
       }
 

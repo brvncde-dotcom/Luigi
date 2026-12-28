@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#070d1a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<title>Luigi Soccer — Player 2 Controller</title>
+<style>
+  :root {
+    --navy: #070d1a;
+    --panel: rgba(16, 28, 48, 0.86);
+    --line: rgba(170, 200, 245, 0.22);
+    --gold: #ffd166;
+    --rose: #ff9fb5;
+    --rose-deep: #ff7f9c;
+    --ink: #f2f7ff;
+    --muted: rgba(203, 220, 246, 0.66);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: radial-gradient(120% 90% at 50% 0%, #16233d 0%, #0a1222 52%, #050912 100%);
+    color: var(--ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    padding: max(10px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+    gap: 8px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .crest {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: linear-gradient(140deg, #ffd3dd, #ff8fa8);
+    color: #3a0a15;
+    display: grid;
+    place-items: center;
+    font-weight: 900;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+    flex: none;
+  }
+  .brand__text { min-width: 0; }
+  .brand__title {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .brand__sub { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(255, 159, 181, 0.12);
+    border: 1px solid rgba(255, 159, 181, 0.32);
+    color: var(--rose);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .status i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #7dffb0;
+    box-shadow: 0 0 8px #7dffb0;
+  }
+  .status.is-off { color: #ffb4b4; border-color: rgba(255, 140, 140, 0.35); background: rgba(255, 120, 120, 0.12); }
+  .status.is-off i { background: #ff7777; box-shadow: 0 0 8px #ff7777; }
+
+  main {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 2px;
+  }
+
+  /* Virtual stick */
+  .stick-wrap { display: grid; place-items: center; }
+  .stick {
+    position: relative;
+    width: min(42vw, 28vh, 190px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.1), rgba(12, 22, 40, 0.9) 68%);
+    border: 1.5px solid rgba(170, 200, 245, 0.28);
+    box-shadow: inset 0 6px 24px rgba(0, 0, 0, 0.55), 0 10px 30px rgba(0, 0, 0, 0.35);
+    touch-action: none;
+  }
+  .stick::before {
+    content: "";
+    position: absolute;
+    inset: 18%;
+    border-radius: 50%;
+    border: 1px dashed rgba(170, 200, 245, 0.18);
+  }
+  .stick__knob {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 40%;
+    height: 40%;
+    margin: -20% 0 0 -20%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 38% 30%, #ffe6eb, #ff9fb5 55%, #d95f7d);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45), inset 0 2px 3px rgba(255, 255, 255, 0.55);
+    will-change: transform;
+  }
+
+  /* Action cluster */
+  .pad {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: auto;
+    gap: 9px;
+  }
+  .btn {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 16px;
+    min-height: 58px;
+    padding: 8px 6px;
+    color: var(--ink);
+    background: linear-gradient(180deg, rgba(42, 62, 96, 0.95), rgba(18, 30, 52, 0.95));
+    box-shadow: 0 5px 14px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    touch-action: none;
+    opacity: 0.92;
+  }
+  .btn small {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    text-transform: none;
+  }
+  .btn.is-held {
+    transform: translateY(1px) scale(0.97);
+    filter: brightness(1.25);
+    opacity: 1;
+  }
+  .btn--shoot {
+    grid-column: 1 / -1;
+    min-height: 76px;
+    font-size: 15px;
+    background: linear-gradient(150deg, #ffd3dd, #ff9fb5 54%, #ff738f);
+    color: #300912;
+    border-color: rgba(255, 255, 255, 0.4);
+    box-shadow: 0 8px 22px rgba(255, 120, 150, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  }
+  .btn--shoot small { color: rgba(58, 10, 21, 0.7); }
+  .btn--sprint {
+    background: linear-gradient(180deg, rgba(255, 209, 102, 0.95), rgba(214, 156, 24, 0.95));
+    color: #2a1a00;
+    border-color: rgba(255, 255, 255, 0.35);
+  }
+  .btn--sprint small { color: rgba(42, 26, 0, 0.68); }
+
+  footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 10.5px;
+    color: var(--muted);
+    padding: 0 4px;
+  }
+  footer a {
+    color: #a9f3ff;
+    text-decoration: none;
+    font-weight: 700;
+  }
+
+  @media (max-width: 440px) {
+    .brand__sub { display: none; }
+    .brand__title { font-size: 11px; letter-spacing: 0.05em; }
+    .status { padding: 4px 8px; font-size: 9px; }
+  }
+
+  @media (orientation: landscape) and (max-height: 500px) {
+    body { padding-top: max(6px, env(safe-area-inset-top)); gap: 5px; }
+    header { padding: 5px 10px; }
+    .brand__sub { display: none; }
+    main { grid-template-columns: 1fr 1.25fr; gap: 14px; }
+    .stick { width: min(30vw, 44vh, 170px); }
+    .pad { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+    .btn { min-height: 44px; padding: 5px 4px; font-size: 10.5px; border-radius: 12px; }
+    .btn small { display: none; }
+    .btn--shoot { grid-column: auto; min-height: 44px; font-size: 11px; }
+    footer { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="crest" aria-hidden="true">P2</div>
+    <div class="brand__text">
+      <div class="brand__title">Bavaria Munich · Controller</div>
+      <div class="brand__sub">Baercelona vs Bavaria Munich · Player 2</div>
+    </div>
+  </div>
+  <div class="status" id="status"><i></i><span id="status-text">Connecting…</span></div>
+</header>
+
+<main>
+  <div class="stick-wrap">
+    <div class="stick" id="stick" aria-label="Move">
+      <div class="stick__knob" id="stick-knob"></div>
+    </div>
+  </div>
+
+  <div class="pad">
+    <button class="btn btn--shoot" id="btn-shoot" type="button">Shoot<small>hold to charge · release to fire</small></button>
+    <button class="btn" id="btn-pass" type="button">Pass<small>U</small></button>
+    <button class="btn" id="btn-dribble" type="button">Dribble<small>H</small></button>
+    <button class="btn" id="btn-switch" type="button">Switch<small>N</small></button>
+    <button class="btn btn--sprint" id="btn-sprint" type="button">Sprint<small>Right Shift</small></button>
+  </div>
+</main>
+
+<footer>
+  <span>Keep this page open while you play.</span>
+  <a href="/">Open game ↗</a>
+</footer>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const stick = $('stick');
+  const knob = $('stick-knob');
+  const statusEl = $('status');
+  const statusText = $('status-text');
+
+  const state = {
+    moveX: 0,
+    moveY: 0,
+    sprint: false,
+    shootHeld: false,
+    pass: false,
+    switch: false,
+    dribble: false,
+  };
+  let lastOk = 0;
+  let failCount = 0;
+  let stickPointer = null;
+  let stickCx = 0;
+  let stickCy = 0;
+  let stickRadius = 60;
+  let sendTimer = 0;
+
+  function setStatus(ok, text) {
+    statusEl.classList.toggle('is-off', !ok);
+    statusText.textContent = text;
+    if (ok) lastOk = performance.now();
+  }
+
+  function payload() {
+    return {
+      moveX: state.moveX,
+      moveY: state.moveY,
+      sprint: state.sprint,
+      shootHeld: state.shootHeld,
+      pass: state.pass,
+      switch: state.switch,
+      dribble: state.dribble,
+    };
+  }
+
+  function send() {
+    // One-shot flags are delivered once; clear right after posting.
+    const body = JSON.stringify(payload());
+    state.pass = false;
+    state.switch = false;
+    state.dribble = false;
+    fetch('/api/pad', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body,
+      cache: 'no-store',
+      keepalive: true,
+    }).then((res) => {
+      if (!res.ok) throw new Error(String(res.status));
+      failCount = 0;
+      setStatus(true, 'Connected');
+    }).catch(() => {
+      failCount += 1;
+      if (failCount >= 2) setStatus(false, 'Reconnecting…');
+    });
+  }
+
+  function sendSoon() {
+    if (sendTimer) return;
+    sendTimer = window.setTimeout(() => {
+      sendTimer = 0;
+      send();
+    }, 16);
+  }
+
+  // Continuous heartbeat so the game knows the controller is still alive and
+  // picks up held movement/shoot/sprint even if no new event fires.
+  window.setInterval(() => {
+    if (document.hidden) return;
+    send();
+  }, 70);
+
+  // If the page has not had a successful POST recently, show offline.
+  window.setInterval(() => {
+    if (document.hidden) return;
+    const stale = performance.now() - lastOk > 1200;
+    if (stale && !statusEl.classList.contains('is-off')) setStatus(false, 'Reconnecting…');
+  }, 500);
+
+  // ---- Virtual stick -------------------------------------------------------
+  function stickMove(event) {
+    if (event.pointerId !== stickPointer) return;
+    let dx = event.clientX - stickCx;
+    let dy = event.clientY - stickCy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > stickRadius) {
+      dx = (dx / dist) * stickRadius;
+      dy = (dy / dist) * stickRadius;
+    }
+    knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    const nx = dx / stickRadius;
+    const ny = dy / stickRadius;
+    if (Math.hypot(nx, ny) < 0.16) {
+      state.moveX = 0;
+      state.moveY = 0;
+    } else {
+      state.moveX = nx;
+      state.moveY = ny;
+    }
+    sendSoon();
+  }
+
+  stick.addEventListener('pointerdown', (event) => {
+    if (stickPointer !== null) return;
+    stickPointer = event.pointerId;
+    const rect = stick.getBoundingClientRect();
+    stickCx = rect.left + rect.width / 2;
+    stickCy = rect.top + rect.height / 2;
+    stickRadius = Math.max(28, rect.width * 0.31);
+    try { stick.setPointerCapture(stickPointer); } catch {}
+    stickMove(event);
+    event.preventDefault();
+  });
+  stick.addEventListener('pointermove', stickMove);
+  const stickEnd = (event) => {
+    if (event.pointerId !== stickPointer) return;
+    stickPointer = null;
+    state.moveX = 0;
+    state.moveY = 0;
+    knob.style.transform = 'translate(0px, 0px)';
+    sendSoon();
+  };
+  stick.addEventListener('pointerup', stickEnd);
+  stick.addEventListener('pointercancel', stickEnd);
+  stick.addEventListener('lostpointercapture', stickEnd);
+
+  // ---- Buttons -------------------------------------------------------------
+  function holdButton(el, onDown, onUp) {
+    let pointerId = null;
+    const down = (event) => {
+      if (pointerId !== null) return;
+      pointerId = event.pointerId;
+      try { el.setPointerCapture(pointerId); } catch {}
+      el.classList.add('is-held');
+      onDown();
+      sendSoon();
+      event.preventDefault();
+    };
+    const up = (event) => {
+      if (pointerId === null) return;
+      if (event.pointerId !== undefined && event.pointerId !== pointerId) return;
+      pointerId = null;
+      el.classList.remove('is-held');
+      if (onUp) onUp();
+      sendSoon();
+    };
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    el.addEventListener('lostpointercapture', up);
+    // Keyboard/accessibility activation.
+    el.addEventListener('keydown', (event) => {
+      if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+        event.preventDefault();
+        el.classList.add('is-held');
+        onDown();
+        sendSoon();
+      }
+    });
+    el.addEventListener('keyup', (event) => {
+      if (event.key === ' ' || event.key === 'Enter') {
+        el.classList.remove('is-held');
+        if (onUp) onUp();
+        sendSoon();
+      }
+    });
+  }
+
+  holdButton($('btn-shoot'), () => { state.shootHeld = true; }, () => { state.shootHeld = false; });
+  holdButton($('btn-sprint'), () => { state.sprint = true; }, () => { state.sprint = false; });
+  holdButton($('btn-pass'), () => { state.pass = true; }, () => {});
+  holdButton($('btn-dribble'), () => { state.dribble = true; }, () => {});
+  holdButton($('btn-switch'), () => { state.switch = true; }, () => {});
+
+  function releaseAll() {
+    state.moveX = 0;
+    state.moveY = 0;
+    state.sprint = false;
+    state.shootHeld = false;
+    state.pass = false;
+    state.switch = false;
+    state.dribble = false;
+    if (knob) knob.style.transform = 'translate(0px, 0px)';
+    stickPointer = null;
+    document.querySelectorAll('.btn.is-held').forEach((el) => el.classList.remove('is-held'));
+  }
+
+  window.addEventListener('blur', () => { releaseAll(); send(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      releaseAll();
+      fetch('/api/pad', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload()),
+        keepalive: true,
+      }).catch(() => {});
+    } else {
+      send();
+    }
+  });
+  window.addEventListener('pagehide', () => { releaseAll(); });
+
+  send();
+})();
+</script>
+</body>
+</html>
